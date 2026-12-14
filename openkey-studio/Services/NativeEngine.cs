@@ -6,6 +6,7 @@ namespace OpenKeyStudio.Services;
 public static class NativeEngine
 {
     private const string DllName = "OpenKeyEngine.dll";
+    public static readonly object SyncLock = new();
 
     public const int CodeDoNothing = 0;
     public const int CodeWillProcess = 1;

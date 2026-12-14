@@ -34,6 +34,7 @@ public sealed class AppConfig
     public static readonly string MacroPath = Path.Combine(AppDataDir, "macros.txt");
 
     public bool VietnameseEnabled { get; set; } = true;
+    public bool FirstRunCompleted { get; set; } = false;
     public int InputType { get; set; } = 0; // 0=Telex, 1=VNI, 2=SimpleTelex1, 3=SimpleTelex2
     public int CodeTable { get; set; } = 0; // 0=Unicode, 1=TCVN3, 2=VNI-Windows, 3=UnicodeCompound, 4=CP1258
     public int SwitchHotkey { get; set; } = 0; // 0=Ctrl+Shift (mac dinh giong EVKey), 1=Alt+Z

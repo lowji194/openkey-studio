@@ -34,6 +34,7 @@ public partial class App : System.Windows.Application
     public KeyboardHookService HookService { get; private set; } = null!;
     public List<MacroItem> Macros { get; } = new();
     private MainWindow? _mainWindow;
+    private volatile bool _shuttingDown = false;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -56,8 +57,10 @@ public partial class App : System.Windows.Application
         LdConn = new LdConnection(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdAutoDetect);
         LdConn.StatusChanged += () =>
         {
+            if (_shuttingDown) return;
             syncCtx.Post(_ =>
             {
+                if (_shuttingDown) return;
                 UpdateTrayUi();
                 _mainWindow?.RefreshLiveStatus();
             }, null);
@@ -66,6 +69,7 @@ public partial class App : System.Windows.Application
         HookService = new KeyboardHookService(Config, LdConn, syncCtx);
         HookService.StateChanged += () =>
         {
+            if (_shuttingDown) return;
             UpdateTrayUi();
             _mainWindow?.RefreshLiveStatus();
         };
@@ -76,13 +80,29 @@ public partial class App : System.Windows.Application
         LdConn.UpdateTarget(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdBridgeEnabled, Config.LdAutoDetect);
         LdConn.Start();
 
+        // Warm up 6,605-syllable autocorrect dictionary off the UI thread
+        System.Threading.Tasks.Task.Run(() => VietnameseAutoCorrect.TryFixWord("a"));
+
         ApplyRunWithWindows(Config.RunWithWindows);
 
         bool startMinimized = Array.Exists(e.Args, a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
-        if (!startMinimized)
+        if (!Config.FirstRunCompleted && !startMinimized)
         {
             ShowMainWindow();
+            Config.FirstRunCompleted = true;
+            Config.Save();
+            ShowSetupGuide();
         }
+    }
+
+    public void ShowSetupGuide()
+    {
+        var guide = new SetupGuideWindow(this);
+        if (_mainWindow != null && _mainWindow.IsVisible)
+        {
+            guide.Owner = _mainWindow;
+        }
+        guide.ShowDialog();
     }
 
     public void ShowMainWindow()
@@ -103,23 +123,29 @@ public partial class App : System.Windows.Application
     public void LoadMacrosFromDisk()
     {
         Macros.Clear();
-        NativeEngine.ok_macro_clear();
+        lock (NativeEngine.SyncLock)
+        {
+            NativeEngine.ok_macro_clear();
+        }
         if (!File.Exists(AppConfig.MacroPath)) return;
 
         try
         {
             string[] lines = File.ReadAllLines(AppConfig.MacroPath);
-            for (int i = 0; i < lines.Length; i++)
+            lock (NativeEngine.SyncLock)
             {
-                string line = lines[i];
-                if (string.IsNullOrWhiteSpace(line) || line.StartsWith(";")) continue;
-                int sep = line.IndexOf(':');
-                if (sep <= 0) continue;
-                string k = line.Substring(0, sep);
-                string v = line.Substring(sep + 1);
-                if (NativeEngine.ok_macro_add(k, v) != 0)
+                for (int i = 0; i < lines.Length; i++)
                 {
-                    Macros.Add(new MacroItem { Key = k, Value = v });
+                    string line = lines[i];
+                    if (string.IsNullOrWhiteSpace(line) || line.StartsWith(";")) continue;
+                    int sep = line.IndexOf(':');
+                    if (sep <= 0) continue;
+                    string k = line.Substring(0, sep);
+                    string v = line.Substring(sep + 1);
+                    if (NativeEngine.ok_macro_add(k, v) != 0)
+                    {
+                        Macros.Add(new MacroItem { Key = k, Value = v });
+                    }
                 }
             }
         }
@@ -131,7 +157,10 @@ public partial class App : System.Windows.Application
         try
         {
             Directory.CreateDirectory(AppConfig.AppDataDir);
-            NativeEngine.ok_macro_save_file(AppConfig.MacroPath);
+            lock (NativeEngine.SyncLock)
+            {
+                NativeEngine.ok_macro_save_file(AppConfig.MacroPath);
+            }
         }
         catch { }
     }
@@ -166,13 +195,15 @@ public partial class App : System.Windows.Application
         {
             HookService.ToggleLanguage();
         });
-        var openItem = new Forms.ToolStripMenuItem("Mở OpenKey Studio", null, (_, _) => ShowMainWindow());
-        var exitItem = new Forms.ToolStripMenuItem("Thoát hoàn toàn", null, (_, _) => ShutdownApp());
+        var openItem = new Forms.ToolStripMenuItem("Mở OpenKey Studio", null, (_, _) => Current.Dispatcher.BeginInvoke(new Action(ShowMainWindow)));
+        var guideItem = new Forms.ToolStripMenuItem("Hướng dẫn cài đặt...", null, (_, _) => Current.Dispatcher.BeginInvoke(new Action(ShowSetupGuide)));
+        var exitItem = new Forms.ToolStripMenuItem("Thoát hoàn toàn", null, (_, _) => Current.Dispatcher.BeginInvoke(new Action(ShutdownApp)));
 
         menu.Items.Add(_ldStatusMenuItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_langMenuItem);
         menu.Items.Add(openItem);
+        menu.Items.Add(guideItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(exitItem);
 
@@ -194,7 +225,7 @@ public partial class App : System.Windows.Application
 
     public void UpdateTrayUi()
     {
-        if (_trayIcon == null || _langMenuItem == null || _ldStatusMenuItem == null) return;
+        if (_shuttingDown || _trayIcon == null || _langMenuItem == null || _ldStatusMenuItem == null) return;
 
         bool vn = Config.VietnameseEnabled;
         bool bypassed = HookService.IsCurrentAppBypassed;
@@ -295,16 +326,30 @@ public partial class App : System.Windows.Application
 
     public void ShutdownApp()
     {
-        Config.Save();
-        HookService.Dispose();
-        LdConn.Dispose();
+        if (_shuttingDown) return;
+        _shuttingDown = true;
+
+        try { Config.Save(); } catch { }
+        try { HookService?.Dispose(); } catch { }
+        try { LdConn?.Dispose(); } catch { }
         if (_trayIcon != null)
         {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
+            try { _trayIcon.Visible = false; } catch { }
         }
-        _singleInstanceMutex?.ReleaseMutex();
-        _singleInstanceMutex?.Dispose();
         Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _shuttingDown = true;
+        if (_trayIcon != null)
+        {
+            try { _trayIcon.ContextMenuStrip?.Dispose(); } catch { }
+            try { _trayIcon.Dispose(); } catch { }
+            _trayIcon = null;
+        }
+        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+        try { _singleInstanceMutex?.Dispose(); } catch { }
+        base.OnExit(e);
     }
 }

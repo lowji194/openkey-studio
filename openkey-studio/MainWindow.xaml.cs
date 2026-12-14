@@ -20,6 +20,7 @@ public partial class MainWindow : Window
 
     private readonly App _app;
     private bool _loading = true;
+    private bool _donateQrLoaded = false;
 
     public MainWindow(App app)
     {
@@ -64,7 +65,6 @@ public partial class MainWindow : Window
         TxtLdPort.Text = c.LdPort.ToString();
 
         _loading = false;
-        LoadDonateQrForPayload("25000|Moi coc ca phe", "25.000đ");
     }
 
     private static string FormatFriendlyAppName(string exe) =>
@@ -156,6 +156,12 @@ public partial class MainWindow : Window
         PageApps.Visibility = NavApps.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageLdPlayer.Visibility = NavLdPlayer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageDonate.Visibility = NavDonate.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        if (NavDonate.IsChecked == true && !_donateQrLoaded)
+        {
+            _donateQrLoaded = true;
+            LoadDonateQrForPayload("25000|Moi coc ca phe", "25.000đ");
+        }
     }
 
     private void GeneralOption_Changed(object sender, RoutedEventArgs e)
@@ -287,7 +293,12 @@ public partial class MainWindow : Window
         string v = TxtMacroVal.Text;
         if (string.IsNullOrEmpty(k) || string.IsNullOrEmpty(v)) return;
 
-        if (Services.NativeEngine.ok_macro_add(k, v) != 0)
+        int added;
+        lock (Services.NativeEngine.SyncLock)
+        {
+            added = Services.NativeEngine.ok_macro_add(k, v);
+        }
+        if (added != 0)
         {
             var existing = _app.Macros.FirstOrDefault(m => m.Key == k);
             if (existing != null) existing.Value = v;
@@ -304,7 +315,10 @@ public partial class MainWindow : Window
     {
         if (LstMacros.SelectedItem is MacroItem item)
         {
-            Services.NativeEngine.ok_macro_delete(item.Key);
+            lock (Services.NativeEngine.SyncLock)
+            {
+                Services.NativeEngine.ok_macro_delete(item.Key);
+            }
             _app.Macros.Remove(item);
             _app.SaveMacrosToDisk();
             RefreshMacroList();

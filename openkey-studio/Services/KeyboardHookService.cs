@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Forms = System.Windows.Forms;
 using OpenKeyStudio.Models;
 
 namespace OpenKeyStudio.Services;
@@ -188,6 +189,9 @@ public sealed class KeyboardHookService : IDisposable
     private HookProc? _kbProc;
     private HookProc? _mouseProc;
     private WinEventDelegate? _winEventProc;
+    private Thread? _hookThread;
+    private SynchronizationContext? _hookSync;
+    private readonly ManualResetEventSlim _hookStarted = new(false);
 
     private uint _modFlags = 0;
     private uint _peakComboFlags = 0;
@@ -220,8 +224,29 @@ public sealed class KeyboardHookService : IDisposable
 
     public void Start()
     {
-        NativeEngine.ok_init();
-        SyncEngineConfig();
+        lock (NativeEngine.SyncLock)
+        {
+            NativeEngine.ok_init();
+            SyncEngineConfig();
+        }
+
+        // Dedicated high-priority STA message loop for LL hooks so UI/icon loading never freezes mouse or keyboard.
+        _hookThread = new Thread(HookThreadMain)
+        {
+            IsBackground = true,
+            Name = "OpenKeyStudioHookThread",
+            Priority = ThreadPriority.Highest
+        };
+        _hookThread.SetApartmentState(ApartmentState.STA);
+        _hookThread.Start();
+        _hookStarted.Wait(2000);
+    }
+
+    private void HookThreadMain()
+    {
+        var ctx = new Forms.WindowsFormsSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(ctx);
+        _hookSync = ctx;
 
         _kbProc = KeyboardHookCallback;
         _mouseProc = MouseHookCallback;
@@ -234,6 +259,16 @@ public sealed class KeyboardHookService : IDisposable
             IntPtr.Zero, _winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
         ApplyAppRulesForExecutable(RefreshForegroundApp(forceEvaluate: true));
+        _hookStarted.Set();
+
+        Forms.Application.Run();
+
+        if (_winEventHook != IntPtr.Zero) UnhookWinEvent(_winEventHook);
+        if (_kbHook != IntPtr.Zero) UnhookWindowsHookEx(_kbHook);
+        if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
+        _winEventHook = IntPtr.Zero;
+        _kbHook = IntPtr.Zero;
+        _mouseHook = IntPtr.Zero;
     }
 
     public void SyncEngineConfig()
@@ -258,21 +293,36 @@ public sealed class KeyboardHookService : IDisposable
             TempOffSpelling = 0,
             TempOffOpenKey = 0
         };
-        NativeEngine.ok_set_config(ref cfg);
+        lock (NativeEngine.SyncLock)
+        {
+            NativeEngine.ok_set_config(ref cfg);
+        }
     }
 
     public void ReevaluateForegroundRules()
     {
+        if (_hookSync != null && Thread.CurrentThread != _hookThread)
+        {
+            _hookSync.Post(_ => ReevaluateForegroundRules(), null);
+            return;
+        }
         ApplyAppRulesForExecutable(_cachedExe);
         NotifyStateChanged();
     }
 
     public void ToggleLanguage()
     {
+        if (_hookSync != null && Thread.CurrentThread != _hookThread)
+        {
+            _hookSync.Post(_ => ToggleLanguage(), null);
+            return;
+        }
         _config.VietnameseEnabled = !_config.VietnameseEnabled;
-        if (_config.BeepOnSwitch) MessageBeep(0);
         SyncEngineConfig();
-        NativeEngine.ok_reset_session();
+        lock (NativeEngine.SyncLock)
+        {
+            NativeEngine.ok_reset_session();
+        }
         ResetSmartTypingState(clearPendingCap: false);
         _config.Save();
         NotifyStateChanged();
@@ -434,7 +484,10 @@ public sealed class KeyboardHookService : IDisposable
         if (forceEvaluate || !exe.Equals(_cachedExe, StringComparison.OrdinalIgnoreCase))
         {
             _cachedExe = exe;
-            NativeEngine.ok_reset_session();
+            lock (NativeEngine.SyncLock)
+            {
+                NativeEngine.ok_reset_session();
+            }
             ResetSmartTypingState(clearPendingCap: false);
             _pendingCapitalize = true;
             _swallowedKeyUps.Clear();
@@ -455,7 +508,10 @@ public sealed class KeyboardHookService : IDisposable
             int msg = wParam.ToInt32();
             if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN)
             {
-                NativeEngine.ok_mouse_down();
+                lock (NativeEngine.SyncLock)
+                {
+                    NativeEngine.ok_mouse_down();
+                }
                 // Left-clicking into an input field usually begins a new message/sentence;
                 // right/middle click keeps cursor neutral without forcing uppercase.
                 ResetSmartTypingState(clearPendingCap: msg != WM_LBUTTONDOWN);
@@ -604,7 +660,7 @@ public sealed class KeyboardHookService : IDisposable
         // Instant Ctrl+V paste on LDPlayer via 1-channel socket
         if (useLdSocket && _config.LdInstantClipboardPaste && ctrl && !alt && !win && info.vkCode == (uint)Keys.V)
         {
-            NativeEngine.ok_reset_session();
+            lock (NativeEngine.SyncLock) { NativeEngine.ok_reset_session(); }
             PostLdClipboardPaste();
             _swallowedKeyUps.Add(info.vkCode);
             return (IntPtr)(-1);
@@ -612,7 +668,7 @@ public sealed class KeyboardHookService : IDisposable
 
         if (ctrl || alt || win)
         {
-            NativeEngine.ok_reset_session();
+            lock (NativeEngine.SyncLock) { NativeEngine.ok_reset_session(); }
             ResetSmartTypingState(clearPendingCap: true);
             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
         }
@@ -632,7 +688,7 @@ public sealed class KeyboardHookService : IDisposable
             _lastSentencePunct = '\0';
             _emittedWord.Clear();
             _pendingCapitalize = _config.AutoCapitalizeSentence;
-            NativeEngine.ok_reset_session();
+            lock (NativeEngine.SyncLock) { NativeEngine.ok_reset_session(); }
 
             if (useLdSocket)
             {
@@ -659,7 +715,11 @@ public sealed class KeyboardHookService : IDisposable
         }
 
         byte capsStatus = (byte)((effectiveShift && caps) ? 0 : (effectiveShift ? 1 : (caps ? 2 : 0)));
-        NativeEngine.ok_handle_key((ushort)info.vkCode, capsStatus, 0, effectiveShift ? 1 : 0, out var res);
+        NativeEngine.OkResult res;
+        lock (NativeEngine.SyncLock)
+        {
+            NativeEngine.ok_handle_key((ushort)info.vkCode, capsStatus, 0, effectiveShift ? 1 : 0, out res);
+        }
 
         string? autoCorrectFixed = null;
         int autoCorrectDel = 0;
@@ -738,7 +798,7 @@ public sealed class KeyboardHookService : IDisposable
                         delCount = oldWord.Length - prefix;
                         replaceText = candidate.Substring(prefix);
                         fixedWord = candidate;
-                        NativeEngine.ok_reset_session();
+                        lock (NativeEngine.SyncLock) { NativeEngine.ok_reset_session(); }
                     }
                 }
 
@@ -1050,11 +1110,11 @@ public sealed class KeyboardHookService : IDisposable
 
     public void Dispose()
     {
-        if (_winEventHook != IntPtr.Zero) UnhookWinEvent(_winEventHook);
-        if (_kbHook != IntPtr.Zero) UnhookWindowsHookEx(_kbHook);
-        if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
-        _winEventHook = IntPtr.Zero;
-        _kbHook = IntPtr.Zero;
-        _mouseHook = IntPtr.Zero;
+        if (_hookSync != null)
+        {
+            try { _hookSync.Post(_ => Forms.Application.ExitThread(), null); } catch { }
+            _hookThread?.Join(500);
+            _hookSync = null;
+        }
     }
 }

@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     private bool _donateQrLoaded = false;
     private CancellationTokenSource? _deviceFlowCts;
     private DeviceCodeInfo? _activeDeviceCode;
+    private string _cloudActionState = "idle";
+    private System.Windows.Threading.DispatcherTimer? _cloudResetTimer;
 
     public MainWindow(App app)
     {
@@ -293,6 +295,9 @@ public partial class MainWindow : Window
     private async void InstallIme_Click(object sender, RoutedEventArgs e)
     {
         BtnInstallIme.IsEnabled = false;
+        IconInstallIme.Visibility = Visibility.Collapsed;
+        SpinInstallIme.Visibility = Visibility.Visible;
+        TxtInstallImeBtn.Text = "Đang cài đặt...";
         TxtInstallImeStatus.Text = "Đang cài đặt bàn phím vào giả lập...";
         TxtInstallImeStatus.Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216));
 
@@ -301,6 +306,9 @@ public partial class MainWindow : Window
         TxtInstallImeStatus.Foreground = new SolidColorBrush(ok
             ? Color.FromRgb(4, 120, 87)
             : Color.FromRgb(185, 28, 28));
+        SpinInstallIme.Visibility = Visibility.Collapsed;
+        IconInstallIme.Visibility = Visibility.Visible;
+        TxtInstallImeBtn.Text = "Cài & Bật bàn phím vào giả lập";
         BtnInstallIme.IsEnabled = true;
         RefreshLiveStatus();
     }
@@ -465,7 +473,7 @@ public partial class MainWindow : Window
     {
         var sync = _app.GitHubSync;
         bool signedIn = sync.IsSignedIn;
-        bool busy = sync.IsBusy;
+        bool busy = sync.IsBusy || _cloudActionState is "upload" or "download" or "signin";
 
         PanelCloudLoggedOut.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         PanelCloudLoggedIn.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
@@ -477,6 +485,12 @@ public partial class MainWindow : Window
         TxtCloudStatus.Text = sync.StatusMessage;
         TxtCloudSummary.Text = $"Dữ liệu đồng bộ: Cài đặt bộ gõ · {_app.Config.SpecialRules.Count} ứng dụng ngoại lệ · {_app.Macros.Count} từ gõ tắt";
 
+        bool signingIn = _cloudActionState == "signin";
+        BtnCloudSignIn.IsEnabled = !signingIn;
+        IconCloudSignIn.Visibility = signingIn ? Visibility.Collapsed : Visibility.Visible;
+        SpinCloudSignIn.Visibility = signingIn ? Visibility.Visible : Visibility.Collapsed;
+        if (!signingIn) TxtCloudSignInBtn.Text = "Đăng nhập GitHub";
+
         if (signedIn)
         {
             TxtCloudUsername.Text = $"@{sync.Username}";
@@ -486,12 +500,60 @@ public partial class MainWindow : Window
             BtnCloudUploadNow.IsEnabled = !busy;
             BtnCloudDownloadNow.IsEnabled = !busy;
             BtnCloudOpenGist.IsEnabled = !string.IsNullOrWhiteSpace(_app.Config.CloudGistId);
+
+            bool uploading = _cloudActionState == "upload";
+            bool downloading = _cloudActionState == "download";
+
+            IconCloudUpload.Visibility = uploading ? Visibility.Collapsed : Visibility.Visible;
+            SpinCloudUpload.Visibility = uploading ? Visibility.Visible : Visibility.Collapsed;
+            if (uploading) TxtCloudUploadBtn.Text = "Đang đồng bộ...";
+            else if (_cloudActionState == "uploaded") TxtCloudUploadBtn.Text = "Đã đồng bộ ✓";
+            else TxtCloudUploadBtn.Text = "Đồng bộ lên GitHub ngay";
+
+            IconCloudDownload.Visibility = downloading ? Visibility.Collapsed : Visibility.Visible;
+            SpinCloudDownload.Visibility = downloading ? Visibility.Visible : Visibility.Collapsed;
+            if (downloading) TxtCloudDownloadBtn.Text = "Đang tải về...";
+            else if (_cloudActionState == "downloaded") TxtCloudDownloadBtn.Text = "Đã tải về ✓";
+            else TxtCloudDownloadBtn.Text = "Tải về từ GitHub";
         }
+    }
+
+    private void ShowCloudFeedback(string message, bool isSuccess)
+    {
+        BorderCloudFeedback.Visibility = Visibility.Visible;
+        BorderCloudFeedback.Background = new SolidColorBrush(isSuccess
+            ? Color.FromRgb(236, 253, 245)
+            : Color.FromRgb(254, 242, 242));
+        BorderCloudFeedback.BorderBrush = new SolidColorBrush(isSuccess
+            ? Color.FromRgb(167, 243, 208)
+            : Color.FromRgb(254, 202, 202));
+        TxtCloudFeedback.Foreground = new SolidColorBrush(isSuccess
+            ? Color.FromRgb(4, 120, 87)
+            : Color.FromRgb(185, 28, 28));
+        TxtCloudFeedback.Text = message;
+    }
+
+    private void ScheduleButtonLabelReset()
+    {
+        _cloudResetTimer?.Stop();
+        _cloudResetTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
+        _cloudResetTimer.Tick += (_, _) =>
+        {
+            _cloudResetTimer?.Stop();
+            if (_cloudActionState is "uploaded" or "downloaded")
+            {
+                _cloudActionState = "idle";
+                RefreshCloudSyncUi();
+            }
+        };
+        _cloudResetTimer.Start();
     }
 
     private async void CloudSignIn_Click(object sender, RoutedEventArgs e)
     {
-        BtnCloudSignIn.IsEnabled = false;
+        _cloudActionState = "signin";
+        TxtCloudSignInBtn.Text = "Đang lấy mã...";
+        RefreshCloudSyncUi();
         _deviceFlowCts?.Cancel();
         _deviceFlowCts?.Dispose();
         _deviceFlowCts = new CancellationTokenSource();
@@ -502,6 +564,7 @@ public partial class MainWindow : Window
             var codeInfo = await _app.GitHubSync.StartDeviceFlowAsync(_deviceFlowCts.Token);
             if (codeInfo == null)
             {
+                _cloudActionState = "idle";
                 RefreshCloudSyncUi();
                 return;
             }
@@ -509,6 +572,7 @@ public partial class MainWindow : Window
             _activeDeviceCode = codeInfo;
             TxtDeviceUserCode.Text = codeInfo.UserCode;
             TxtDeviceWaiting.Text = "Đang chờ bạn xác nhận trên trình duyệt...";
+            TxtCloudSignInBtn.Text = "Đang chờ xác nhận...";
             PanelDeviceCode.Visibility = Visibility.Visible;
 
             try { System.Windows.Clipboard.SetText(codeInfo.UserCode); } catch { }
@@ -520,49 +584,65 @@ public partial class MainWindow : Window
 
             if (!result.Success)
             {
+                _cloudActionState = "idle";
                 TxtCloudStatus.Text = result.Message;
                 return;
             }
 
             if (result.RemoteGist != null)
             {
-                var choice = System.Windows.MessageBox.Show(
+                bool restoreFromRemote = GlassDialogWindow.ShowConfirm(
+                    this,
+                    "Tìm thấy bản đồng bộ trên GitHub",
                     $"Đã kết nối tài khoản GitHub @{_app.GitHubSync.Username}!\n\n" +
                     $"Tìm thấy bản đồng bộ sẵn có trên GitHub (cập nhật lúc {result.RemoteGist.UpdatedAtUtc.ToLocalTime():HH:mm dd/MM/yyyy}).\n" +
-                    "Bạn có muốn tải toàn bộ cài đặt, danh sách ngoại lệ ứng dụng và nội dung gõ tắt về máy này không?\n\n" +
-                    "• Chọn Yes: Tải từ GitHub về máy này.\n" +
-                    "• Chọn No: Giữ cài đặt máy này và cập nhật lên GitHub.",
-                    "Đồng bộ OpenKey Studio",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
+                    "Bạn có muốn tải toàn bộ cài đặt, danh sách ngoại lệ ứng dụng và nội dung gõ tắt về máy này không?",
+                    yesText: "Tải từ GitHub về",
+                    noText: "Giữ máy này & đẩy lên");
 
-                if (choice == MessageBoxResult.Yes)
+                if (restoreFromRemote)
                 {
-                    await _app.GitHubSync.DownloadAndApplyAsync(result.RemoteGist.GistId);
+                    _cloudActionState = "download";
+                    RefreshCloudSyncUi();
+                    var dlRes = await _app.GitHubSync.DownloadAndApplyAsync(result.RemoteGist.GistId);
+                    _cloudActionState = dlRes.Success ? "downloaded" : "idle";
+                    ShowCloudFeedback(dlRes.Message, dlRes.Success);
                 }
                 else
                 {
-                    await _app.GitHubSync.UploadAsync(force: true);
+                    _cloudActionState = "upload";
+                    RefreshCloudSyncUi();
+                    var upRes = await _app.GitHubSync.UploadAsync(force: true);
+                    _cloudActionState = upRes.Success ? "uploaded" : "idle";
+                    ShowCloudFeedback(upRes.Message, upRes.Success);
                 }
+                ScheduleButtonLabelReset();
             }
             else
             {
-                await _app.GitHubSync.UploadAsync(force: true);
+                _cloudActionState = "upload";
+                RefreshCloudSyncUi();
+                var upRes = await _app.GitHubSync.UploadAsync(force: true);
+                _cloudActionState = upRes.Success ? "uploaded" : "idle";
+                ShowCloudFeedback(upRes.Message, upRes.Success);
+                ScheduleButtonLabelReset();
             }
         }
         catch (OperationCanceledException)
         {
+            _cloudActionState = "idle";
             PanelDeviceCode.Visibility = Visibility.Collapsed;
             TxtCloudStatus.Text = "Đã hủy đăng nhập GitHub.";
         }
         catch
         {
+            _cloudActionState = "idle";
             PanelDeviceCode.Visibility = Visibility.Collapsed;
             TxtCloudStatus.Text = "Không thể kết nối GitHub.";
         }
         finally
         {
-            BtnCloudSignIn.IsEnabled = true;
+            if (_cloudActionState == "signin") _cloudActionState = "idle";
             RefreshCloudSyncUi();
         }
     }
@@ -586,12 +666,16 @@ public partial class MainWindow : Window
     private void CloudCancelSignIn_Click(object sender, RoutedEventArgs e)
     {
         try { _deviceFlowCts?.Cancel(); } catch { }
+        _cloudActionState = "idle";
         PanelDeviceCode.Visibility = Visibility.Collapsed;
+        RefreshCloudSyncUi();
     }
 
     private void CloudSignOut_Click(object sender, RoutedEventArgs e)
     {
         _app.GitHubSync.SignOut();
+        _cloudActionState = "idle";
+        BorderCloudFeedback.Visibility = Visibility.Collapsed;
         RefreshCloudSyncUi();
     }
 
@@ -608,27 +692,50 @@ public partial class MainWindow : Window
 
     private async void CloudUploadNow_Click(object sender, RoutedEventArgs e)
     {
-        var res = await _app.GitHubSync.UploadAsync(force: true);
+        _cloudActionState = "upload";
+        BorderCloudFeedback.Visibility = Visibility.Collapsed;
         RefreshCloudSyncUi();
+
+        var res = await _app.GitHubSync.UploadAsync(force: true);
+        _cloudActionState = res.Success ? "uploaded" : "idle";
+        RefreshCloudSyncUi();
+        ShowCloudFeedback(res.Message, res.Success);
+        ScheduleButtonLabelReset();
+
         if (!res.Success)
         {
-            System.Windows.MessageBox.Show(res.Message, "Đồng bộ GitHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+            GlassDialogWindow.ShowWarning(this, "Đồng bộ GitHub", res.Message);
         }
     }
 
     private async void CloudDownloadNow_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = System.Windows.MessageBox.Show(
-            "Tải cấu hình, danh sách ứng dụng ngoại lệ và từ gõ tắt từ GitHub sẽ ghi đè cài đặt hiện tại trên máy này.\nBạn có muốn tiếp tục?",
+        bool confirm = GlassDialogWindow.ShowConfirm(
+            this,
             "Khôi phục từ GitHub",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+            "Tải cấu hình, danh sách ứng dụng ngoại lệ và từ gõ tắt từ GitHub sẽ ghi đè cài đặt hiện tại trên máy này.\nBạn có muốn tiếp tục?",
+            yesText: "Tải về ngay",
+            noText: "Hủy bỏ");
+        if (!confirm) return;
+
+        _cloudActionState = "download";
+        BorderCloudFeedback.Visibility = Visibility.Collapsed;
+        RefreshCloudSyncUi();
 
         var res = await _app.GitHubSync.DownloadAndApplyAsync();
+        _cloudActionState = res.Success ? "downloaded" : "idle";
         RefreshCloudSyncUi();
-        System.Windows.MessageBox.Show(res.Message, "Khôi phục từ GitHub", MessageBoxButton.OK,
-            res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        ShowCloudFeedback(res.Message, res.Success);
+        ScheduleButtonLabelReset();
+
+        if (res.Success)
+        {
+            GlassDialogWindow.ShowSuccess(this, "Khôi phục từ GitHub", res.Message);
+        }
+        else
+        {
+            GlassDialogWindow.ShowWarning(this, "Khôi phục từ GitHub", res.Message);
+        }
     }
 
     private void CloudOpenGist_Click(object sender, RoutedEventArgs e)

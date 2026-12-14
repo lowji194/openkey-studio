@@ -44,8 +44,7 @@ public partial class App : System.Windows.Application
         _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
         {
-            System.Windows.MessageBox.Show("OpenKey Studio đang chạy ở khay hệ thống.", "OpenKey Studio",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            GlassDialogWindow.ShowInfo(null, "OpenKey Studio", "OpenKey Studio đang chạy ở khay hệ thống (góc dưới bên phải Taskbar).");
             Shutdown();
             return;
         }

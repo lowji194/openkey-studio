@@ -1,8 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
-using System.Linq;
 using System.Text.Json;
 using OpenKeyStudio.Models;
 
@@ -20,9 +17,9 @@ public static class CloudBackupService
         public int SpecialRuleCount { get; set; }
     }
 
-    public static (string Label, string FolderPath)? DetectDefaultCloudFolder()
+    public static (string Label, string FolderPath) DetectBestAutoBackupFolder()
     {
-        // 1. Check Google Drive Desktop / DriveSync folders across local fixed drives
+        // 1. Google Drive Desktop / DriveSync folders across fixed drives
         try
         {
             foreach (var drive in DriveInfo.GetDrives())
@@ -33,7 +30,7 @@ public static class CloudBackupService
                     string p = Path.Combine(drive.RootDirectory.FullName, name);
                     if (Directory.Exists(p))
                     {
-                        return ($"Google Drive ({p})", Path.Combine(p, BackupFolderName));
+                        return ($"Google Drive ({name})", Path.Combine(p, BackupFolderName));
                     }
                 }
             }
@@ -50,7 +47,7 @@ public static class CloudBackupService
             }
         }
 
-        // 2. Check OneDrive (built-in on most Windows 10/11 PCs)
+        // 2. Built-in Windows OneDrive
         foreach (string envName in new[] { "OneDriveConsumer", "OneDrive", "OneDriveCommercial" })
         {
             string? od = Environment.GetEnvironmentVariable(envName);
@@ -60,24 +57,53 @@ public static class CloudBackupService
             }
         }
 
-        // 3. Check Dropbox
+        // 3. Dropbox
         string dropbox = Path.Combine(userProfile, "Dropbox");
         if (Directory.Exists(dropbox))
         {
             return ("Dropbox", Path.Combine(dropbox, BackupFolderName));
         }
 
-        return null;
+        // 4. Local rolling fallback folder if no cloud drive desktop client is installed
+        string localFallback = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenKeyStudio",
+            BackupFolderName);
+        return ("Sao lưu cục bộ", localFallback);
     }
 
-    public static void SyncToFolder(string targetFolder, AppConfig cfg, int macroCount)
+    public static void EnsureFolderConfigured(AppConfig cfg)
     {
-        if (string.IsNullOrWhiteSpace(targetFolder)) return;
+        if (string.IsNullOrWhiteSpace(cfg.SyncFolderPath))
+        {
+            cfg.SyncFolderPath = DetectBestAutoBackupFolder().FolderPath;
+        }
+    }
+
+    /// <summary>
+    /// On a fresh machine (no local config.json yet), automatically restore settings, macros and icons
+    /// from the detected Cloud folder if a previous backup already exists there.
+    /// </summary>
+    public static bool TryAutoRestoreOnFreshMachine()
+    {
+        if (File.Exists(AppConfig.ConfigPath)) return false;
+
+        var (_, cloudFolder) = DetectBestAutoBackupFolder();
+        string remoteCfg = Path.Combine(cloudFolder, "config.json");
+        string remoteMacros = Path.Combine(cloudFolder, "macros.txt");
+        if (!File.Exists(remoteCfg) && !File.Exists(remoteMacros)) return false;
+
+        var (ok, _) = RestoreFromFolder(cloudFolder, cloudFolder);
+        return ok;
+    }
+
+    public static DateTime? PushToFolder(string targetFolder, AppConfig cfg, int macroCount)
+    {
+        if (string.IsNullOrWhiteSpace(targetFolder)) return null;
         try
         {
             Directory.CreateDirectory(targetFolder);
 
-            // Save portable copy of config.json (strip machine-specific ADB path only on export? keep clean copy)
             if (File.Exists(AppConfig.ConfigPath))
             {
                 File.Copy(AppConfig.ConfigPath, Path.Combine(targetFolder, "config.json"), overwrite: true);
@@ -98,72 +124,70 @@ public static class CloudBackupService
                 }
             }
 
+            DateTime now = DateTime.UtcNow;
             var meta = new SyncMetadata
             {
                 MachineName = Environment.MachineName,
-                UpdatedUtc = DateTime.UtcNow,
+                UpdatedUtc = now,
                 MacroCount = macroCount,
                 SpecialRuleCount = cfg.SpecialRules.Count
             };
             File.WriteAllText(
                 Path.Combine(targetFolder, "sync-meta.json"),
                 JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true }));
+            return now;
         }
-        catch { }
-    }
-
-    public static void ExportArchive(string archiveFilePath, AppConfig cfg, int macroCount)
-    {
-        string tempDir = Path.Combine(Path.GetTempPath(), "okstudio_exp_" + Guid.NewGuid().ToString("N")[..8]);
-        try
+        catch
         {
-            Directory.CreateDirectory(tempDir);
-            SyncToFolder(tempDir, cfg, macroCount);
-            if (File.Exists(archiveFilePath)) File.Delete(archiveFilePath);
-            ZipFile.CreateFromDirectory(tempDir, archiveFilePath, CompressionLevel.Optimal, includeBaseDirectory: false);
-        }
-        finally
-        {
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            return null;
         }
     }
 
-    public static (bool Ok, string Message) RestoreFromArchiveOrFolder(string path, AppConfig currentConfig)
+    public static bool PullIfNewerFromOtherMachine(string? folder, DateTime localLastSyncUtc, out DateTime remoteUtc)
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "okstudio_imp_" + Guid.NewGuid().ToString("N")[..8]);
-        string sourceDir = path;
-        bool cleanupTemp = false;
+        remoteUtc = default;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return false;
 
+        var meta = TryReadMeta(folder);
+        if (meta == null) return false;
+        if (string.Equals(meta.MachineName, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        DateTime localCfgTime = File.Exists(AppConfig.ConfigPath)
+            ? File.GetLastWriteTimeUtc(AppConfig.ConfigPath)
+            : DateTime.MinValue;
+        DateTime baseline = localLastSyncUtc > localCfgTime ? localLastSyncUtc : localCfgTime;
+
+        if (meta.UpdatedUtc <= baseline.AddSeconds(3)) return false;
+
+        var (ok, _) = RestoreFromFolder(folder, folder);
+        if (ok)
+        {
+            remoteUtc = meta.UpdatedUtc;
+            return true;
+        }
+        return false;
+    }
+
+    public static (bool Ok, string Message) RestoreFromFolder(string sourceDir, string preserveSyncFolder)
+    {
         try
         {
-            if (File.Exists(path) && (path.EndsWith(".okbackup", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
+            if (string.IsNullOrWhiteSpace(sourceDir) || !Directory.Exists(sourceDir))
             {
-                ZipFile.ExtractToDirectory(path, tempDir, overwriteFiles: true);
-                sourceDir = tempDir;
-                cleanupTemp = true;
-            }
-            else if (File.Exists(path))
-            {
-                sourceDir = Path.GetDirectoryName(path) ?? "";
-            }
-
-            if (string.IsNullOrEmpty(sourceDir) || !Directory.Exists(sourceDir))
-            {
-                return (false, "Không tìm thấy nguồn sao lưu hợp lệ.");
+                return (false, "Không tìm thấy thư mục đồng bộ.");
             }
 
             string cfgFile = Path.Combine(sourceDir, "config.json");
             string macroFile = Path.Combine(sourceDir, "macros.txt");
             if (!File.Exists(cfgFile) && !File.Exists(macroFile))
             {
-                return (false, "Tệp/thư mục này không chứa dữ liệu sao lưu của OpenKey Studio.");
+                return (false, "Chưa có dữ liệu sao lưu trong thư mục đồng bộ.");
             }
 
             Directory.CreateDirectory(AppConfig.AppDataDir);
-
-            // Preserve this PC's local sync folder & valid ADB path if backup came from another PC
-            bool prevSyncEnabled = currentConfig.CloudSyncEnabled;
-            string prevSyncFolder = currentConfig.SyncFolderPath;
 
             if (File.Exists(cfgFile))
             {
@@ -176,11 +200,8 @@ public static class CloudBackupService
                         imported.LdSerial = "";
                         imported.LdAutoDetect = true;
                     }
-                    if (!string.IsNullOrWhiteSpace(prevSyncFolder))
-                    {
-                        imported.CloudSyncEnabled = prevSyncEnabled;
-                        imported.SyncFolderPath = prevSyncFolder;
-                    }
+                    imported.CloudSyncEnabled = true;
+                    imported.SyncFolderPath = preserveSyncFolder;
                     File.WriteAllText(AppConfig.ConfigPath,
                         JsonSerializer.Serialize(imported, new JsonSerializerOptions { WriteIndented = true }));
                 }
@@ -202,18 +223,11 @@ public static class CloudBackupService
                 }
             }
 
-            return (true, "Đã khôi phục cài đặt, gõ tắt và quy tắc ứng dụng thành công.");
+            return (true, "Đã đồng bộ cài đặt từ Đám mây.");
         }
         catch (Exception ex)
         {
-            return (false, $"Khôi phục thất bại: {ex.Message}");
-        }
-        finally
-        {
-            if (cleanupTemp)
-            {
-                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
-            }
+            return (false, $"Lỗi đồng bộ: {ex.Message}");
         }
     }
 

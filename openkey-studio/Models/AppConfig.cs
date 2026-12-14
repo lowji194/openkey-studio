@@ -72,8 +72,8 @@ public sealed class AppConfig
     public string LdSerial { get; set; } = "";
     public int LdPort { get; set; } = 28991;
 
-    // Cloud Folder Auto-Sync / Backup
-    public bool CloudSyncEnabled { get; set; } = false;
+    // Cloud Folder Auto-Sync / Backup (enabled automatically when Drive/OneDrive is present)
+    public bool CloudSyncEnabled { get; set; } = true;
     public string SyncFolderPath { get; set; } = "";
 
     public static AppConfig Load()

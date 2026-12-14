@@ -1,11 +1,14 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using Color = System.Windows.Media.Color;
 using OpenKeyStudio.Models;
+using OpenKeyStudio.Services;
 
 namespace OpenKeyStudio;
 
@@ -21,15 +24,27 @@ public partial class MainWindow : Window
     private readonly App _app;
     private bool _loading = true;
     private bool _donateQrLoaded = false;
+    private CancellationTokenSource? _deviceFlowCts;
+    private DeviceCodeInfo? _activeDeviceCode;
 
     public MainWindow(App app)
     {
         _app = app;
         InitializeComponent();
+        _app.GitHubSync.StateChanged += () => Dispatcher.BeginInvoke(new Action(RefreshCloudSyncUi));
+        _app.GitHubSync.ConfigRestored += () => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            LoadFromConfig();
+            RefreshMacroList();
+            RefreshAppRulesList();
+            RefreshLiveStatus();
+            RefreshCloudSyncUi();
+        }));
         LoadFromConfig();
         RefreshMacroList();
         RefreshAppRulesList();
         RefreshLiveStatus();
+        RefreshCloudSyncUi();
     }
 
     private void LoadFromConfig()
@@ -63,6 +78,7 @@ public partial class MainWindow : Window
         TxtAdbPath.Text = c.LdAdbPath;
         TxtLdSerial.Text = c.LdSerial;
         TxtLdPort.Text = c.LdPort.ToString();
+        ChkCloudAutoSync.IsChecked = c.CloudAutoSyncEnabled;
 
         _loading = false;
     }
@@ -119,6 +135,7 @@ public partial class MainWindow : Window
                     : $"Đã kết nối {emuName} ({_app.LdConn.ActiveSerial}) và sẵn sàng khi bạn bấm vào khung nhập chữ.";
 
         RefreshAppRulesList();
+        RefreshCloudSyncUi();
     }
 
     private void RefreshMacroList()
@@ -155,6 +172,7 @@ public partial class MainWindow : Window
         PageMacro.Visibility = NavMacro.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageApps.Visibility = NavApps.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageLdPlayer.Visibility = NavLdPlayer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageCloudSync.Visibility = NavCloudSync.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageDonate.Visibility = NavDonate.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
         if (NavDonate.IsChecked == true && !_donateQrLoaded)
@@ -343,6 +361,11 @@ public partial class MainWindow : Window
         _app.HookService.ToggleLanguage();
     }
 
+    private void OpenSetupGuide_Click(object sender, RoutedEventArgs e)
+    {
+        _app.ShowSetupGuide();
+    }
+
     private void LangBadge_Click(object sender, MouseButtonEventArgs e)
     {
         _app.HookService.ToggleLanguage();
@@ -434,6 +457,193 @@ public partial class MainWindow : Window
             var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             t.Tick += (_, _) => { TxtCopyDonateStk.Text = "Sao chép STK"; t.Stop(); };
             t.Start();
+        }
+        catch { }
+    }
+
+    private void RefreshCloudSyncUi()
+    {
+        var sync = _app.GitHubSync;
+        bool signedIn = sync.IsSignedIn;
+        bool busy = sync.IsBusy;
+
+        PanelCloudLoggedOut.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
+        PanelCloudLoggedIn.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+
+        CloudStatusDot.Fill = new SolidColorBrush(!signedIn
+            ? Color.FromRgb(148, 163, 184)
+            : busy ? Color.FromRgb(245, 158, 11) : Color.FromRgb(5, 150, 105));
+
+        TxtCloudStatus.Text = sync.StatusMessage;
+        TxtCloudSummary.Text = $"Dữ liệu đồng bộ: Cài đặt bộ gõ · {_app.Config.SpecialRules.Count} ứng dụng ngoại lệ · {_app.Macros.Count} từ gõ tắt";
+
+        if (signedIn)
+        {
+            TxtCloudUsername.Text = $"@{sync.Username}";
+            TxtCloudLastSync.Text = _app.Config.CloudLastSyncUtc.HasValue
+                ? $"Cập nhật: {_app.Config.CloudLastSyncUtc.Value.ToLocalTime():HH:mm:ss dd/MM/yyyy}"
+                : "Chưa tải bản sao lưu lên";
+            BtnCloudUploadNow.IsEnabled = !busy;
+            BtnCloudDownloadNow.IsEnabled = !busy;
+            BtnCloudOpenGist.IsEnabled = !string.IsNullOrWhiteSpace(_app.Config.CloudGistId);
+        }
+    }
+
+    private async void CloudSignIn_Click(object sender, RoutedEventArgs e)
+    {
+        BtnCloudSignIn.IsEnabled = false;
+        _deviceFlowCts?.Cancel();
+        _deviceFlowCts?.Dispose();
+        _deviceFlowCts = new CancellationTokenSource();
+
+        try
+        {
+            TxtCloudStatus.Text = "Đang khởi tạo mã xác thực GitHub...";
+            var codeInfo = await _app.GitHubSync.StartDeviceFlowAsync(_deviceFlowCts.Token);
+            if (codeInfo == null)
+            {
+                RefreshCloudSyncUi();
+                return;
+            }
+
+            _activeDeviceCode = codeInfo;
+            TxtDeviceUserCode.Text = codeInfo.UserCode;
+            TxtDeviceWaiting.Text = "Đang chờ bạn xác nhận trên trình duyệt...";
+            PanelDeviceCode.Visibility = Visibility.Visible;
+
+            try { System.Windows.Clipboard.SetText(codeInfo.UserCode); } catch { }
+            OpenExternalHttpsUrl(codeInfo.VerificationUri);
+
+            var result = await _app.GitHubSync.PollDeviceFlowAsync(codeInfo, _deviceFlowCts.Token);
+            PanelDeviceCode.Visibility = Visibility.Collapsed;
+            _activeDeviceCode = null;
+
+            if (!result.Success)
+            {
+                TxtCloudStatus.Text = result.Message;
+                return;
+            }
+
+            if (result.RemoteGist != null)
+            {
+                var choice = System.Windows.MessageBox.Show(
+                    $"Đã kết nối tài khoản GitHub @{_app.GitHubSync.Username}!\n\n" +
+                    $"Tìm thấy bản đồng bộ sẵn có trên GitHub (cập nhật lúc {result.RemoteGist.UpdatedAtUtc.ToLocalTime():HH:mm dd/MM/yyyy}).\n" +
+                    "Bạn có muốn tải toàn bộ cài đặt, danh sách ngoại lệ ứng dụng và nội dung gõ tắt về máy này không?\n\n" +
+                    "• Chọn Yes: Tải từ GitHub về máy này.\n" +
+                    "• Chọn No: Giữ cài đặt máy này và cập nhật lên GitHub.",
+                    "Đồng bộ OpenKey Studio",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (choice == MessageBoxResult.Yes)
+                {
+                    await _app.GitHubSync.DownloadAndApplyAsync(result.RemoteGist.GistId);
+                }
+                else
+                {
+                    await _app.GitHubSync.UploadAsync(force: true);
+                }
+            }
+            else
+            {
+                await _app.GitHubSync.UploadAsync(force: true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            PanelDeviceCode.Visibility = Visibility.Collapsed;
+            TxtCloudStatus.Text = "Đã hủy đăng nhập GitHub.";
+        }
+        catch
+        {
+            PanelDeviceCode.Visibility = Visibility.Collapsed;
+            TxtCloudStatus.Text = "Không thể kết nối GitHub.";
+        }
+        finally
+        {
+            BtnCloudSignIn.IsEnabled = true;
+            RefreshCloudSyncUi();
+        }
+    }
+
+    private void CloudCopyDeviceCode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeDeviceCode == null) return;
+        try
+        {
+            System.Windows.Clipboard.SetText(_activeDeviceCode.UserCode);
+            TxtDeviceWaiting.Text = $"Đã sao chép mã {_activeDeviceCode.UserCode}. Hãy dán vào trình duyệt và bấm Authorize.";
+        }
+        catch { }
+    }
+
+    private void CloudOpenDeviceUrl_Click(object sender, RoutedEventArgs e)
+    {
+        OpenExternalHttpsUrl(_activeDeviceCode?.VerificationUri ?? "https://github.com/login/device");
+    }
+
+    private void CloudCancelSignIn_Click(object sender, RoutedEventArgs e)
+    {
+        try { _deviceFlowCts?.Cancel(); } catch { }
+        PanelDeviceCode.Visibility = Visibility.Collapsed;
+    }
+
+    private void CloudSignOut_Click(object sender, RoutedEventArgs e)
+    {
+        _app.GitHubSync.SignOut();
+        RefreshCloudSyncUi();
+    }
+
+    private void CloudAutoSync_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !IsLoaded) return;
+        _app.Config.CloudAutoSyncEnabled = ChkCloudAutoSync.IsChecked == true;
+        _app.Config.Save(markLocalChange: false);
+        if (_app.Config.CloudAutoSyncEnabled && _app.GitHubSync.IsSignedIn)
+        {
+            _app.GitHubSync.ScheduleAutoUpload();
+        }
+    }
+
+    private async void CloudUploadNow_Click(object sender, RoutedEventArgs e)
+    {
+        var res = await _app.GitHubSync.UploadAsync(force: true);
+        RefreshCloudSyncUi();
+        if (!res.Success)
+        {
+            System.Windows.MessageBox.Show(res.Message, "Đồng bộ GitHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void CloudDownloadNow_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            "Tải cấu hình, danh sách ứng dụng ngoại lệ và từ gõ tắt từ GitHub sẽ ghi đè cài đặt hiện tại trên máy này.\nBạn có muốn tiếp tục?",
+            "Khôi phục từ GitHub",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        var res = await _app.GitHubSync.DownloadAndApplyAsync();
+        RefreshCloudSyncUi();
+        System.Windows.MessageBox.Show(res.Message, "Khôi phục từ GitHub", MessageBoxButton.OK,
+            res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private void CloudOpenGist_Click(object sender, RoutedEventArgs e)
+    {
+        string gid = _app.Config.CloudGistId;
+        if (string.IsNullOrWhiteSpace(gid)) return;
+        OpenExternalHttpsUrl($"https://gist.github.com/{gid}");
+    }
+
+    private static void OpenExternalHttpsUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = uri.ToString(), UseShellExecute = true });
         }
         catch { }
     }

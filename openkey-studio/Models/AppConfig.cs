@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace OpenKeyStudio.Models;
 
@@ -73,6 +74,17 @@ public sealed class AppConfig
     public string LdSerial { get; set; } = "";
     public int LdPort { get; set; } = 28991;
 
+    // GitHub Cloud Sync metadata (access token is stored separately via Windows DPAPI)
+    public bool CloudAutoSyncEnabled { get; set; } = true;
+    public string CloudGistId { get; set; } = "";
+    public string CloudGitHubUser { get; set; } = "";
+    public DateTime? CloudLastSyncUtc { get; set; }
+    public DateTime? CloudRemoteUpdatedAtUtc { get; set; }
+    public DateTime LocalModifiedUtc { get; set; } = DateTime.UtcNow;
+
+    [field: JsonIgnore]
+    public event Action<bool>? Saved;
+
     public static AppConfig Load()
     {
         try
@@ -92,13 +104,18 @@ public sealed class AppConfig
         return new AppConfig();
     }
 
-    public void Save()
+    public void Save(bool markLocalChange = true)
     {
         try
         {
+            if (markLocalChange)
+            {
+                LocalModifiedUtc = DateTime.UtcNow;
+            }
             Directory.CreateDirectory(AppDataDir);
             string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(ConfigPath, json);
+            Saved?.Invoke(markLocalChange);
         }
         catch { }
     }

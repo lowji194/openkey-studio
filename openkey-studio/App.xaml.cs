@@ -32,6 +32,7 @@ public partial class App : System.Windows.Application
     public AppConfig Config { get; private set; } = null!;
     public LdConnection LdConn { get; private set; } = null!;
     public KeyboardHookService HookService { get; private set; } = null!;
+    public GitHubSyncService GitHubSync { get; private set; } = null!;
     public List<MacroItem> Macros { get; } = new();
     private MainWindow? _mainWindow;
     private volatile bool _shuttingDown = false;
@@ -77,11 +78,14 @@ public partial class App : System.Windows.Application
         SetupTray();
         HookService.Start();
         LoadMacrosFromDisk();
+        GitHubSync = new GitHubSyncService(this);
+        Config.Saved += markChange => { if (markChange) GitHubSync.ScheduleAutoUpload(); };
         LdConn.UpdateTarget(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdBridgeEnabled, Config.LdAutoDetect);
         LdConn.Start();
 
         // Warm up 6,605-syllable autocorrect dictionary off the UI thread
         System.Threading.Tasks.Task.Run(() => VietnameseAutoCorrect.TryFixWord("a"));
+        _ = GitHubSync.AutoSyncOnStartupAsync();
 
         ApplyRunWithWindows(Config.RunWithWindows);
 
@@ -90,7 +94,7 @@ public partial class App : System.Windows.Application
         {
             ShowMainWindow();
             Config.FirstRunCompleted = true;
-            Config.Save();
+            Config.Save(markLocalChange: false);
             ShowSetupGuide();
         }
     }
@@ -161,6 +165,7 @@ public partial class App : System.Windows.Application
             {
                 NativeEngine.ok_macro_save_file(AppConfig.MacroPath);
             }
+            GitHubSync?.ScheduleAutoUpload();
         }
         catch { }
     }
@@ -329,7 +334,8 @@ public partial class App : System.Windows.Application
         if (_shuttingDown) return;
         _shuttingDown = true;
 
-        try { Config.Save(); } catch { }
+        try { Config.Save(markLocalChange: false); } catch { }
+        try { GitHubSync?.Dispose(); } catch { }
         try { HookService?.Dispose(); } catch { }
         try { LdConn?.Dispose(); } catch { }
         if (_trayIcon != null)

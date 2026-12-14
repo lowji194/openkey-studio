@@ -17,10 +17,10 @@
             <Setter Property="Foreground" Value="{StaticResource GlassMuted}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="FontFamily" Value="Segoe UI" />
-            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="13,7" />
-            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Padding" Value="9.5,6.5" />
+            <Setter Property="Margin" Value="0,0,4,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -126,6 +126,14 @@
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="BtnSetupGuide" Style="{StaticResource ActionSettingsButton}" MinHeight="28" Height="28" Padding="10,0" FontSize="12" Margin="0,0,8,0" ToolTip="Mở hướng dẫn cài đặt ban đầu" Click="OpenSetupGuide_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 7 1 A 6 6 0 1 0 7 13 A 6 6 0 1 0 7 1 Z M 5.4 5.2 A 1.7 1.7 0 1 1 7.6 6.8 C 7.1 7.2 7 7.5 7 8.2 M 7 10.2 L 7 10.6"
+                                          Stroke="#1D4ED8" StrokeThickness="1.4" Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Hướng dẫn" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
                             <Button x:Name="BtnToggleLang" Style="{StaticResource ActionPrimaryButton}" Padding="12,5.5" FontSize="12" Margin="0,0,10,0" Click="BtnToggleLang_Click">
                                 <StackPanel Orientation="Horizontal">
                                     <Path Data="M 7 1 A 6 6 0 1 0 7 13 A 6 6 0 1 0 7 1 Z M 1.5 7 L 12.5 7 M 7 1 C 9 3 9 11 7 13 C 5 11 5 3 7 1 Z"
@@ -180,6 +188,15 @@
                                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                                       StrokeThickness="1.4" Width="12" Height="13" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center" />
                                 <TextBlock Text="Giả lập" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavCloudSync" Style="{StaticResource TopTabStyle}" Checked="Nav_Checked">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 4.5 12 A 3 3 0 0 1 4.2 6.2 A 4.2 4.2 0 0 1 12.2 5.4 A 2.8 2.8 0 0 1 12.5 12 Z"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      StrokeThickness="1.4" Width="14" Height="12" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Đồng bộ" VerticalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
 
@@ -474,7 +491,91 @@
                             </StackPanel>
                         </ScrollViewer>
 
-                        <!-- Tab 5: Donate (ClearDesk-inspired VietQR tier picker) -->
+                        <!-- Tab 5: Đồng bộ GitHub -->
+                        <ScrollViewer x:Name="PageCloudSync" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="18,14,18,12">
+                            <StackPanel>
+                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="Đồng bộ cài đặt lên GitHub (Private Gist)" FontSize="13" FontWeight="Bold" Foreground="{StaticResource GlassAccent}" Margin="0,0,0,4" />
+                                        <TextBlock Text="Tự động lưu trữ và đồng bộ toàn bộ cài đặt bộ gõ, danh sách ứng dụng ngoại lệ và nội dung gõ tắt vào Gist riêng tư trên tài khoản GitHub của bạn." FontSize="12" Foreground="{StaticResource GlassMuted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse x:Name="CloudStatusDot" Width="8" Height="8" Fill="#94A3B8" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="TxtCloudStatus" Text="Chưa kết nối tài khoản GitHub." FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtCloudSummary" Text="Dữ liệu sẽ đồng bộ: 0 ứng dụng ngoại lệ · 0 từ gõ tắt" FontSize="11.5" Foreground="{StaticResource GlassMuted}" Margin="15,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Logged Out Card -->
+                                <Border x:Name="PanelCloudLoggedOut" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,13" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="Kết nối tài khoản GitHub" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource GlassInk}" Margin="0,0,0,5" />
+                                        <TextBlock Text="Bấm nút bên dưới để đăng nhập qua mã thiết bị GitHub (không cần tạo token thủ công). Dữ liệu được lưu ở chế độ riêng tư (Secret Gist)." FontSize="12" Foreground="{StaticResource GlassMuted}" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="BtnCloudSignIn" Style="{StaticResource ActionPrimaryButton}" Click="CloudSignIn_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M 7 1 A 6 6 0 0 0 5.1 12.7 C 5.4 12.8 5.5 12.6 5.5 12.4 L 5.5 11.2 C 3.8 11.6 3.4 10.5 3.4 10.5 C 3.1 9.8 2.7 9.6 2.7 9.6 C 2.1 9.2 2.7 9.2 2.7 9.2 C 3.3 9.3 3.7 9.9 3.7 9.9 C 4.2 10.8 5.1 10.5 5.5 10.4 C 5.6 10 5.7 9.7 5.9 9.5 C 4.5 9.4 3.1 8.8 3.1 6.5 C 3.1 5.8 3.3 5.3 3.7 4.9 C 3.6 4.7 3.4 4.1 3.8 3.3 C 3.8 3.3 4.3 3.1 5.5 3.9 A 5.7 5.7 0 0 1 8.5 3.9 C 9.7 3.1 10.2 3.3 10.2 3.3 C 10.6 4.1 10.4 4.7 10.3 4.9 C 10.7 5.3 10.9 5.8 10.9 6.5 C 10.9 8.8 9.5 9.4 8.1 9.5 C 8.3 9.7 8.5 10.1 8.5 10.7 L 8.5 12.4 C 8.5 12.6 8.6 12.8 8.9 12.7 A 6 6 0 0 0 7 1 Z"
+                                                          Fill="#FFFFFF" Width="14" Height="14" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="Đăng nhập GitHub" Foreground="#FFFFFF" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+
+                                        <Border x:Name="PanelDeviceCode" Visibility="Collapsed" Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="1" CornerRadius="10" Padding="13,10" Margin="0,12,0,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Nhập mã xác nhận bên dưới vào trang GitHub vừa mở (đã tự sao chép mã):" FontSize="12" FontWeight="SemiBold" Foreground="#1E3A8A" TextWrapping="Wrap" />
+                                                <StackPanel Orientation="Horizontal" Margin="0,8,0,8">
+                                                    <Border Background="#FFFFFF" BorderBrush="#60A5FA" BorderThickness="1.2" CornerRadius="8" Padding="14,6" Margin="0,0,10,0">
+                                                        <TextBlock x:Name="TxtDeviceUserCode" Text="---- ----" FontSize="18" FontWeight="Bold" Foreground="#0B63CE" />
+                                                    </Border>
+                                                    <Button Style="{StaticResource ActionSettingsButton}" Margin="0,0,6,0" Click="CloudCopyDeviceCode_Click" Content="Sao chép mã" />
+                                                    <Button Style="{StaticResource SemanticPillButton}" Margin="0,0,6,0" Click="CloudOpenDeviceUrl_Click" Content="Mở trang xác nhận" />
+                                                    <Button Style="{StaticResource ActionDangerButton}" Click="CloudCancelSignIn_Click" Content="Hủy" />
+                                                </StackPanel>
+                                                <TextBlock x:Name="TxtDeviceWaiting" Text="Đang chờ bạn xác nhận trên trình duyệt..." FontSize="11.5" Foreground="#1D4ED8" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Logged In Card -->
+                                <Border x:Name="PanelCloudLoggedIn" Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,13">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,10">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border Background="#ECFDF5" BorderBrush="#6EE7B7" BorderThickness="1" CornerRadius="8" Padding="10,4">
+                                                    <TextBlock x:Name="TxtCloudUsername" Text="@user" FontSize="12.5" FontWeight="Bold" Foreground="#047857" />
+                                                </Border>
+                                                <TextBlock x:Name="TxtCloudLastSync" Text="" FontSize="11.5" Foreground="{StaticResource GlassMuted}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                            </StackPanel>
+                                            <Button Style="{StaticResource ActionDangerButton}" HorizontalAlignment="Right" Click="CloudSignOut_Click" Content="Đăng xuất" />
+                                        </Grid>
+
+                                        <CheckBox x:Name="ChkCloudAutoSync" Content="Tự động đồng bộ lên GitHub mỗi khi thay đổi cài đặt, ngoại lệ hoặc gõ tắt" Margin="0,0,0,10" Checked="CloudAutoSync_Changed" Unchecked="CloudAutoSync_Changed" />
+
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="BtnCloudUploadNow" Style="{StaticResource ActionPrimaryButton}" Margin="0,0,8,0" Click="CloudUploadNow_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M 7 11 L 7 2 M 3.5 5.5 L 7 2 L 10.5 5.5 M 2 12.5 L 12 12.5" Stroke="#FFFFFF" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="Đồng bộ lên GitHub ngay" Foreground="#FFFFFF" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnCloudDownloadNow" Style="{StaticResource ActionSettingsButton}" Margin="0,0,8,0" Click="CloudDownloadNow_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M 7 2 L 7 11 M 3.5 7.5 L 7 11 L 10.5 7.5 M 2 12.5 L 12 12.5" Stroke="#1D4ED8" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="Tải về từ GitHub" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnCloudOpenGist" Style="{StaticResource SemanticPillButton}" Click="CloudOpenGist_Click" Content="Mở Gist riêng tư" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Tab 6: Donate (ClearDesk-inspired VietQR tier picker) -->
                         <ScrollViewer x:Name="PageDonate" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="18,12,18,10">
                             <ScrollViewer.Resources>
                                 <Style x:Key="DonateTierRadio" TargetType="RadioButton">

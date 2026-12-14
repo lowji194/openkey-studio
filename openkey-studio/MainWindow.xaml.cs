@@ -1,0 +1,426 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using Color = System.Windows.Media.Color;
+using OpenKeyStudio.Models;
+
+namespace OpenKeyStudio;
+
+public partial class MainWindow : Window
+{
+    private sealed class AppRuleRow
+    {
+        public string Exe { get; set; } = "";
+        public string ModeLabel { get; set; } = "";
+        public ImageSource? Icon { get; set; }
+    }
+
+    private readonly App _app;
+    private bool _loading = true;
+
+    public MainWindow(App app)
+    {
+        _app = app;
+        InitializeComponent();
+        LoadFromConfig();
+        RefreshMacroList();
+        RefreshAppRulesList();
+        RefreshLiveStatus();
+    }
+
+    private void LoadFromConfig()
+    {
+        _loading = true;
+        var c = _app.Config;
+
+        CboInputType.SelectedIndex = Math.Clamp(c.InputType, 0, 3);
+        CboCodeTable.SelectedIndex = Math.Clamp(c.CodeTable, 0, 4);
+        CboHotkey.SelectedIndex = Math.Clamp(c.SwitchHotkey, 0, 1);
+
+        ChkSpecialRules.IsChecked = c.UseSpecialAppRules;
+
+        ChkCheckSpelling.IsChecked = c.CheckSpelling;
+        ChkRestoreWrong.IsChecked = c.RestoreIfWrongSpelling;
+        ChkModernMark.IsChecked = c.UseModernOrthography;
+        ChkFreeMark.IsChecked = c.FreeMark;
+        ChkFixBrowser.IsChecked = c.FixRecommendBrowser;
+        ChkRunStartup.IsChecked = c.RunWithWindows;
+
+        ChkUseMacro.IsChecked = c.UseMacro;
+
+        ChkAutoCapSentence.IsChecked = c.AutoCapitalizeSentence;
+        ChkDoubleSpacePeriod.IsChecked = c.DoubleSpaceToPeriod;
+        ChkAutoFixSpelling.IsChecked = c.AutoFixSpelling;
+
+        ChkLdEnabled.IsChecked = c.LdBridgeEnabled;
+        ChkLdAutoDetect.IsChecked = c.LdAutoDetect;
+        ChkLdPaste.IsChecked = c.LdInstantClipboardPaste;
+        ChkLdForce.IsChecked = c.LdForceSocketMode;
+        TxtAdbPath.Text = c.LdAdbPath;
+        TxtLdSerial.Text = c.LdSerial;
+        TxtLdPort.Text = c.LdPort.ToString();
+
+        _loading = false;
+        LoadDonateQrForPayload("25000|Moi coc ca phe", "25.000đ");
+    }
+
+    private static string FormatFriendlyAppName(string exe) =>
+        Services.EmulatorCatalog.GetFriendlyName(exe);
+
+    public void RefreshLiveStatus()
+    {
+        var c = _app.Config;
+        bool vn = c.VietnameseEnabled;
+        bool bypassed = _app.HookService.IsCurrentAppBypassed;
+
+        string hk = c.SwitchHotkey == 0 ? "Ctrl+Shift" : "Alt+Z";
+        TxtToggleLangLabel.Text = bypassed
+            ? $"Bỏ qua ({hk})"
+            : vn ? $"Tiếng Việt ({hk})" : $"Tiếng Anh ({hk})";
+        BtnToggleLang.Background = new SolidColorBrush(bypassed
+            ? Color.FromRgb(100, 116, 139)
+            : (vn ? Color.FromRgb(225, 29, 72) : Color.FromRgb(11, 99, 206)));
+
+        bool ldOn = c.LdBridgeEnabled;
+        bool ldConn = _app.LdConn.IsConnected;
+        bool ldActive = _app.LdConn.IsTextFieldActive;
+
+        SidebarHalo.Visibility = (ldOn && ldConn && ldActive) ? Visibility.Visible : Visibility.Collapsed;
+        SidebarHalo.Opacity = 1.0;
+
+        LdDot.Fill = new SolidColorBrush(!ldOn
+            ? Color.FromRgb(148, 163, 184)
+            : !ldConn ? Color.FromRgb(217, 119, 6)
+            : ldActive ? Color.FromRgb(5, 150, 105)
+            : Color.FromRgb(14, 165, 233));
+
+        string emuName = string.IsNullOrWhiteSpace(_app.LdConn.ActiveEmulatorName) ? "Giả lập" : _app.LdConn.ActiveEmulatorName;
+        SidebarLdStatus.Text = !ldOn
+            ? "Giả lập: Đã tắt"
+            : !ldConn ? $"{emuName}: Chờ kết nối"
+            : ldActive ? $"{emuName}: Đang nhận chữ"
+            : $"{emuName}: Đã kết nối";
+
+        string curExe = _app.HookService.CurrentAppExe;
+        var curIcon = string.IsNullOrEmpty(curExe) ? null : Services.AppIconHelper.GetIconForExe(curExe);
+        SidebarAppIcon.Source = curIcon;
+        SidebarAppIcon.Visibility = curIcon != null ? Visibility.Visible : Visibility.Collapsed;
+        SidebarAppText.Text = $"Ứng dụng: {FormatFriendlyAppName(curExe)}";
+
+        TxtLdDetailStatus.Text = !ldOn
+            ? "Chế độ tối ưu gõ cho giả lập đang tắt."
+            : !ldConn
+                ? $"Chưa kết nối tới {emuName}. Hãy mở giả lập (LDPlayer, Nox, MuMu, BlueStacks, MEmu) rồi bấm Quét giả lập hoặc Lưu & Kết nối lại."
+                : ldActive
+                    ? $"Đã kết nối {emuName} ({_app.LdConn.ActiveSerial}) và đang nhận khung nhập chữ."
+                    : $"Đã kết nối {emuName} ({_app.LdConn.ActiveSerial}) và sẵn sàng khi bạn bấm vào khung nhập chữ.";
+
+        RefreshAppRulesList();
+    }
+
+    private void RefreshMacroList()
+    {
+        LstMacros.ItemsSource = null;
+        LstMacros.ItemsSource = _app.Macros.ToList();
+    }
+
+    private void RefreshAppRulesList()
+    {
+        var specialRows = _app.Config.SpecialRules
+            .OrderBy(r => r.ProcessExe, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new AppRuleRow
+            {
+                Exe = FormatFriendlyAppName(r.ProcessExe),
+                Icon = Services.AppIconHelper.GetIconForExe(!string.IsNullOrEmpty(r.ExePath) ? r.ExePath : r.ProcessExe)
+                       ?? Services.AppIconHelper.DefaultAppIcon,
+                ModeLabel = r.Mode switch
+                {
+                    SpecialAppMode.ForceEnglish => "Cố định Tiếng Anh (EN)",
+                    SpecialAppMode.ForceVietnamese => "Cố định Tiếng Việt (VI)",
+                    SpecialAppMode.BypassHook => "Tự bỏ qua bộ gõ",
+                    _ => ""
+                }
+            })
+            .ToList();
+        LstSpecialPreview.ItemsSource = specialRows;
+    }
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        PageGeneral.Visibility = NavGeneral.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageMacro.Visibility = NavMacro.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageApps.Visibility = NavApps.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageLdPlayer.Visibility = NavLdPlayer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageDonate.Visibility = NavDonate.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void GeneralOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !IsLoaded) return;
+        var c = _app.Config;
+        c.InputType = Math.Max(0, CboInputType.SelectedIndex);
+        c.CodeTable = Math.Max(0, CboCodeTable.SelectedIndex);
+        c.SwitchHotkey = Math.Max(0, CboHotkey.SelectedIndex);
+
+        c.UseSpecialAppRules = ChkSpecialRules.IsChecked == true;
+
+        c.CheckSpelling = ChkCheckSpelling.IsChecked == true;
+        c.RestoreIfWrongSpelling = ChkRestoreWrong.IsChecked == true;
+        c.UseModernOrthography = ChkModernMark.IsChecked == true;
+        c.FreeMark = ChkFreeMark.IsChecked == true;
+        c.AllowConsonantZFWJ = false;
+        c.QuickTelex = false;
+        c.QuickStartConsonant = false;
+        c.QuickEndConsonant = false;
+        c.FixRecommendBrowser = ChkFixBrowser.IsChecked == true;
+        c.BeepOnSwitch = false;
+
+        bool startup = ChkRunStartup.IsChecked == true;
+        if (c.RunWithWindows != startup)
+        {
+            c.RunWithWindows = startup;
+            _app.ApplyRunWithWindows(startup);
+        }
+
+        c.UseMacro = ChkUseMacro.IsChecked == true;
+        c.UseMacroInEnglishMode = true;
+        c.AutoCapsMacro = false;
+
+        c.AutoCapitalizeSentence = ChkAutoCapSentence.IsChecked == true;
+        c.DoubleSpaceToPeriod = ChkDoubleSpacePeriod.IsChecked == true;
+        c.AutoFixSpelling = ChkAutoFixSpelling.IsChecked == true;
+
+        _app.HookService.SyncEngineConfig();
+        c.Save();
+        _app.HookService.ReevaluateForegroundRules();
+        _app.UpdateTrayUi();
+        RefreshLiveStatus();
+    }
+
+    private void LdOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !IsLoaded) return;
+        var c = _app.Config;
+        c.LdBridgeEnabled = ChkLdEnabled.IsChecked == true;
+        c.LdAutoDetect = ChkLdAutoDetect.IsChecked == true;
+        c.LdInstantClipboardPaste = ChkLdPaste.IsChecked == true;
+        c.LdForceSocketMode = ChkLdForce.IsChecked == true;
+
+        c.Save();
+        _app.LdConn.UpdateTarget(c.LdAdbPath, c.LdSerial, c.LdPort, c.LdBridgeEnabled, c.LdAutoDetect);
+        RefreshLiveStatus();
+        _app.UpdateTrayUi();
+    }
+
+    private void OpenSpecialRules_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SpecialRulesWindow(_app) { Owner = this };
+        dlg.ShowDialog();
+        RefreshAppRulesList();
+        RefreshLiveStatus();
+        _app.UpdateTrayUi();
+    }
+
+    private void SaveLdConfig_Click(object sender, RoutedEventArgs e)
+    {
+        var c = _app.Config;
+        c.LdAutoDetect = ChkLdAutoDetect.IsChecked == true;
+        c.LdAdbPath = TxtAdbPath.Text.Trim();
+        c.LdSerial = TxtLdSerial.Text.Trim();
+        if (int.TryParse(TxtLdPort.Text.Trim(), out int port) && port > 0 && port < 65536)
+        {
+            c.LdPort = port;
+        }
+        c.Save();
+        _app.LdConn.UpdateTarget(c.LdAdbPath, c.LdSerial, c.LdPort, c.LdBridgeEnabled, c.LdAutoDetect);
+        _app.LdConn.RequestReconnect();
+        RefreshLiveStatus();
+    }
+
+    private void ScanEmulatorDevices_Click(object sender, RoutedEventArgs e)
+    {
+        var (devices, adbPath, emuName) = _app.LdConn.ScanDevices();
+        if (!string.IsNullOrEmpty(adbPath))
+        {
+            TxtAdbPath.Text = adbPath;
+            _app.Config.LdAdbPath = adbPath;
+        }
+        if (devices.Count > 0)
+        {
+            TxtLdSerial.Text = devices[0];
+            _app.Config.LdSerial = devices[0];
+            TxtInstallImeStatus.Text = $"Tìm thấy {emuName}: {string.Join(", ", devices)}";
+            TxtInstallImeStatus.Foreground = new SolidColorBrush(Color.FromRgb(4, 120, 87));
+        }
+        else
+        {
+            TxtInstallImeStatus.Text = "Chưa tìm thấy giả lập đang chạy (hãy bật giả lập & ADB).";
+            TxtInstallImeStatus.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
+        }
+        _app.Config.Save();
+        _app.LdConn.UpdateTarget(_app.Config.LdAdbPath, _app.Config.LdSerial, _app.Config.LdPort, _app.Config.LdBridgeEnabled, _app.Config.LdAutoDetect);
+        _app.LdConn.RequestReconnect();
+    }
+
+    private async void InstallIme_Click(object sender, RoutedEventArgs e)
+    {
+        BtnInstallIme.IsEnabled = false;
+        TxtInstallImeStatus.Text = "Đang cài đặt bàn phím vào giả lập...";
+        TxtInstallImeStatus.Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216));
+
+        var (ok, msg) = await _app.LdConn.InstallAndEnableImeAsync(TxtAdbPath.Text.Trim(), TxtLdSerial.Text.Trim());
+        TxtInstallImeStatus.Text = msg;
+        TxtInstallImeStatus.Foreground = new SolidColorBrush(ok
+            ? Color.FromRgb(4, 120, 87)
+            : Color.FromRgb(185, 28, 28));
+        BtnInstallIme.IsEnabled = true;
+        RefreshLiveStatus();
+    }
+
+    private void AddMacro_Click(object sender, RoutedEventArgs e)
+    {
+        string k = TxtMacroKey.Text.Trim();
+        string v = TxtMacroVal.Text;
+        if (string.IsNullOrEmpty(k) || string.IsNullOrEmpty(v)) return;
+
+        if (Services.NativeEngine.ok_macro_add(k, v) != 0)
+        {
+            var existing = _app.Macros.FirstOrDefault(m => m.Key == k);
+            if (existing != null) existing.Value = v;
+            else _app.Macros.Add(new MacroItem { Key = k, Value = v });
+
+            _app.SaveMacrosToDisk();
+            RefreshMacroList();
+            TxtMacroKey.Clear();
+            TxtMacroVal.Clear();
+        }
+    }
+
+    private void DeleteMacro_Click(object sender, RoutedEventArgs e)
+    {
+        if (LstMacros.SelectedItem is MacroItem item)
+        {
+            Services.NativeEngine.ok_macro_delete(item.Key);
+            _app.Macros.Remove(item);
+            _app.SaveMacrosToDisk();
+            RefreshMacroList();
+        }
+    }
+
+    private void RemoveSpecialRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (LstSpecialPreview.SelectedItem is AppRuleRow row)
+        {
+            _app.Config.SpecialRules.RemoveAll(r =>
+                FormatFriendlyAppName(r.ProcessExe).Equals(row.Exe, StringComparison.OrdinalIgnoreCase));
+            _app.Config.Save();
+            _app.HookService.ReevaluateForegroundRules();
+            RefreshAppRulesList();
+            RefreshLiveStatus();
+        }
+    }
+
+    private void BtnToggleLang_Click(object sender, RoutedEventArgs e)
+    {
+        _app.HookService.ToggleLanguage();
+    }
+
+    private void LangBadge_Click(object sender, MouseButtonEventArgs e)
+    {
+        _app.HookService.ToggleLanguage();
+    }
+
+    private void Header_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        // Never start DragMove when clicking on a button inside the titlebar
+        for (var cur = e.OriginalSource as DependencyObject; cur != null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is System.Windows.Controls.Primitives.ButtonBase) return;
+        }
+        DragMove();
+    }
+
+    private void MinimizeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void HideToTray_Click(object sender, RoutedEventArgs e)
+    {
+        Hide();
+    }
+
+    private void ExitApp_Click(object sender, RoutedEventArgs e)
+    {
+        _app.ShutdownApp();
+    }
+
+    private const string DonateAccountNumber = "0963159294";
+    private static readonly System.Net.Http.HttpClient DonateHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+    private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+    {
+        e.Cancel = true;
+        Hide();
+    }
+
+    private void DonateTier_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (sender is System.Windows.Controls.RadioButton rb && rb.CommandParameter is string payload)
+        {
+            LoadDonateQrForPayload(payload, rb.Tag?.ToString() ?? "");
+        }
+    }
+
+    private async void LoadDonateQrForPayload(string payload, string priceLabel)
+    {
+        string[] parts = payload.Split('|');
+        string amount = parts.Length > 0 ? parts[0] : "";
+        string memo = parts.Length > 1 ? parts[1] : "Ung ho OpenKey Studio";
+
+        TxtDonateMemo.Text = string.IsNullOrEmpty(amount)
+            ? $"Tuỳ ý · {memo}"
+            : $"{priceLabel} · {memo}";
+
+        try
+        {
+            string url = $"https://theloi.io.vn/api/tools/vietqr?bank=970415&account={DonateAccountNumber}&name=NGUYEN+THE+LOI&style=theloi&dot=rounded&eye=rounded&eyedot=dots&frame=qr&logo=1&format=png&memo={Uri.EscapeDataString(memo)}";
+            if (!string.IsNullOrEmpty(amount))
+            {
+                url += $"&amount={amount}";
+            }
+            byte[] png = await DonateHttp.GetByteArrayAsync(url);
+            using var ms = new MemoryStream(png);
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            ImgDonateQr.Source = bmp;
+        }
+        catch
+        {
+            // Keep bundled offline QR if offline
+        }
+    }
+
+    private void CopyDonateStk_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(DonateAccountNumber);
+            TxtCopyDonateStk.Text = "Đã sao chép STK!";
+            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            t.Tick += (_, _) => { TxtCopyDonateStk.Text = "Sao chép STK"; t.Stop(); };
+            t.Start();
+        }
+        catch { }
+    }
+}

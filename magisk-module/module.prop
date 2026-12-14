@@ -1,0 +1,6 @@
+id=ldvn_ime
+name=OpenKey Studio Emulator IME
+version=v1.0.0
+versionCode=100
+author=lowji194 (TheLoi Studio)
+description=Tu dong bat va dat mac dinh ban phim OpenKey Studio (com.ldvn.ime/.LdVnImeService) khi khoi dong gia lap Android.

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\openkey-studio\Services\VietnameseAutoCorrect.cs" Link="VietnameseAutoCorrect.cs" />
+    <EmbeddedResource Include="..\..\openkey-studio\Assets\vi_syllables.txt" LogicalName="OpenKeyStudio.Assets.vi_syllables.txt" />
+  </ItemGroup>
+</Project>

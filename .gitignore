@@ -1,0 +1,20 @@
+# Build outputs
+bin/
+obj/
+out/
+publish/
+release/
+*.user
+*.suo
+*.vs/
+.vscode/
+
+# Android APK build temp & signing keys
+android-ime/build/
+android-ime/*.keystore
+android-ime/*.jks
+android-ime/*.idsig
+
+# Runtime logs & temp
+*.log
+*.tmp

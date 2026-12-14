@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\openkey-studio\Services\NativeEngine.cs" Link="NativeEngine.cs" />
+    <None Include="..\..\openkey-studio\native\OpenKeyEngine.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>OpenKeyEngine.dll</Link>
+    </None>
+  </ItemGroup>
+</Project>

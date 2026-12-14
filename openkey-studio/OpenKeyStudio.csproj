@@ -10,16 +10,16 @@
     <RootNamespace>OpenKeyStudio</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\donate-qr.png" />
     <EmbeddedResource Include="Assets\vi_syllables.txt" />
-    <None Include="..\android-ime\LdVnIme.apk">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>Assets\LdVnIme.apk</Link>
-    </None>
+    <EmbeddedResource Include="..\android-ime\LdVnIme.apk" LogicalName="OpenKeyStudio.Assets.LdVnIme.apk" />
     <None Include="native\OpenKeyEngine.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>OpenKeyEngine.dll</Link>

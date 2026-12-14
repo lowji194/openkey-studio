@@ -11,6 +11,7 @@ $rootDir = Split-Path -Parent $scriptDir
 
 $apkCandidates = @(
     (Join-Path $scriptDir "LdVnIme.apk"),
+    (Join-Path $scriptDir "LdVnIme-v1.0.0.apk"),
     (Join-Path $scriptDir "Assets\LdVnIme.apk"),
     (Join-Path $rootDir "android-ime\LdVnIme.apk")
 )

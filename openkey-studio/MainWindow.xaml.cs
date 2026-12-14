@@ -63,41 +63,8 @@ public partial class MainWindow : Window
         TxtLdSerial.Text = c.LdSerial;
         TxtLdPort.Text = c.LdPort.ToString();
 
-        ChkCloudSync.IsChecked = c.CloudSyncEnabled;
-        RefreshSyncStatusUi();
-
         _loading = false;
         LoadDonateQrForPayload("25000|Moi coc ca phe", "25.000đ");
-    }
-
-    public void RefreshSyncStatusUi()
-    {
-        var c = _app.Config;
-        if (string.IsNullOrWhiteSpace(c.SyncFolderPath))
-        {
-            TxtCloudSyncPath.Text = "Chưa có thư mục lưu tự động";
-            return;
-        }
-
-        if (!c.CloudSyncEnabled)
-        {
-            TxtCloudSyncPath.Text = $"Đã tạm tắt · {c.SyncFolderPath}";
-            return;
-        }
-
-        string timeStr = _app.LastAutoSyncLocalTime.HasValue
-            ? $"Đã tự lưu lúc {_app.LastAutoSyncLocalTime.Value:HH:mm}"
-            : "Tự động lưu";
-        TxtCloudSyncPath.Text = $"{timeStr} · {c.SyncFolderPath}";
-    }
-
-    public void RefreshAllAfterSync()
-    {
-        LoadFromConfig();
-        RefreshMacroList();
-        RefreshAppRulesList();
-        RefreshLiveStatus();
-        RefreshSyncStatusUi();
     }
 
     private static string FormatFriendlyAppName(string exe) =>
@@ -229,62 +196,9 @@ public partial class MainWindow : Window
 
         _app.HookService.SyncEngineConfig();
         c.Save();
-        _app.SyncCloudBackupIfEnabled();
         _app.HookService.ReevaluateForegroundRules();
         _app.UpdateTrayUi();
         RefreshLiveStatus();
-    }
-
-    private void CloudSync_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading || !IsLoaded) return;
-        var c = _app.Config;
-        c.CloudSyncEnabled = ChkCloudSync.IsChecked == true;
-        if (c.CloudSyncEnabled)
-        {
-            Services.CloudBackupService.EnsureFolderConfigured(c);
-        }
-        c.Save();
-        _app.SyncCloudBackupIfEnabled();
-        RefreshSyncStatusUi();
-    }
-
-    private void PickSyncFolder_Click(object sender, RoutedEventArgs e)
-    {
-        var dlg = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Chọn thư mục lưu trữ tự động (Google Drive / DriveSync / OneDrive / Dropbox)"
-        };
-        if (!string.IsNullOrWhiteSpace(_app.Config.SyncFolderPath) && Directory.Exists(_app.Config.SyncFolderPath))
-        {
-            dlg.InitialDirectory = Path.GetDirectoryName(_app.Config.SyncFolderPath) ?? _app.Config.SyncFolderPath;
-        }
-        if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
-        {
-            string picked = dlg.FolderName;
-            string folder = Path.GetFileName(picked).Equals(Services.CloudBackupService.BackupFolderName, StringComparison.OrdinalIgnoreCase)
-                ? picked
-                : Path.Combine(picked, Services.CloudBackupService.BackupFolderName);
-
-            _app.Config.SyncFolderPath = folder;
-            _app.Config.CloudSyncEnabled = true;
-            _loading = true;
-            ChkCloudSync.IsChecked = true;
-            _loading = false;
-            _app.Config.Save();
-            _app.SyncCloudBackupIfEnabled();
-            RefreshSyncStatusUi();
-        }
-    }
-
-    private void SyncNow_Click(object sender, RoutedEventArgs e)
-    {
-        bool pulled = _app.SyncNowTwoWay();
-        RefreshSyncStatusUi();
-        TxtSyncNowBtn.Text = pulled ? "Đã cập nhật!" : "Đã đồng bộ!";
-        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.8) };
-        t.Tick += (_, _) => { TxtSyncNowBtn.Text = "Đồng bộ ngay"; t.Stop(); };
-        t.Start();
     }
 
     private void LdOption_Changed(object sender, RoutedEventArgs e)
@@ -297,7 +211,6 @@ public partial class MainWindow : Window
         c.LdForceSocketMode = ChkLdForce.IsChecked == true;
 
         c.Save();
-        _app.SyncCloudBackupIfEnabled();
         _app.LdConn.UpdateTarget(c.LdAdbPath, c.LdSerial, c.LdPort, c.LdBridgeEnabled, c.LdAutoDetect);
         RefreshLiveStatus();
         _app.UpdateTrayUi();
@@ -307,7 +220,6 @@ public partial class MainWindow : Window
     {
         var dlg = new SpecialRulesWindow(_app) { Owner = this };
         dlg.ShowDialog();
-        _app.SyncCloudBackupIfEnabled();
         RefreshAppRulesList();
         RefreshLiveStatus();
         _app.UpdateTrayUi();
@@ -324,7 +236,6 @@ public partial class MainWindow : Window
             c.LdPort = port;
         }
         c.Save();
-        _app.SyncCloudBackupIfEnabled();
         _app.LdConn.UpdateTarget(c.LdAdbPath, c.LdSerial, c.LdPort, c.LdBridgeEnabled, c.LdAutoDetect);
         _app.LdConn.RequestReconnect();
         RefreshLiveStatus();

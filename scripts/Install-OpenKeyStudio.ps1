@@ -21,16 +21,7 @@ if (-not (Test-Path $installDir)) {
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 }
 
-Get-ChildItem $srcDir -File | Where-Object { $_.Name -notin @("CaiDat-OpenKeyStudio.bat", "Install-OpenKeyStudio.ps1") } | ForEach-Object {
-    Copy-Item $_.FullName -Destination $installDir -Force
-}
-
-$assetsSrc = Join-Path $srcDir "Assets"
-if (Test-Path $assetsSrc) {
-    $assetsDst = Join-Path $installDir "Assets"
-    New-Item -ItemType Directory -Force -Path $assetsDst | Out-Null
-    Copy-Item "$assetsSrc\*" -Destination $assetsDst -Recurse -Force
-}
+Copy-Item $exeSrc -Destination (Join-Path $installDir "OpenKeyStudio.exe") -Force
 
 $installedExe = Join-Path $installDir "OpenKeyStudio.exe"
 $wsh = New-Object -ComObject WScript.Shell

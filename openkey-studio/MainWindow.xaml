@@ -279,7 +279,7 @@
                                     </Grid>
                                 </Border>
 
-                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,10" Margin="0,0,0,10">
+                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,10">
                                     <StackPanel>
                                         <TextBlock Text="Hỗ trợ gõ thông minh" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource GlassAccent}" Margin="0,0,0,6" />
                                         <Grid>
@@ -299,32 +299,6 @@
                                                       Checked="GeneralOption_Changed" Unchecked="GeneralOption_Changed" />
                                         </Grid>
                                     </StackPanel>
-                                </Border>
-
-                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,9">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
-                                            <CheckBox x:Name="ChkCloudSync" Content="Tự động sao lưu &amp; đồng bộ cài đặt lên Drive / OneDrive" Margin="0,0,0,2"
-                                                      ToolTip="Tự động lưu mỗi khi thay đổi cài đặt và tự khôi phục khi mở trên máy mới dùng chung Drive / OneDrive"
-                                                      Checked="CloudSync_Changed" Unchecked="CloudSync_Changed" />
-                                            <TextBlock x:Name="TxtCloudSyncPath" Text="Đang kiểm tra thư mục đồng bộ..." FontSize="11" Foreground="{StaticResource GlassSubtle}"
-                                                       Margin="22,0,0,0" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button Style="{StaticResource SemanticPillButton}" Padding="9,4" MinHeight="28" FontSize="11.5" Margin="0,0,6,0"
-                                                    ToolTip="Đổi thư mục lưu trữ đồng bộ tự động" Click="PickSyncFolder_Click">
-                                                <TextBlock Text="Đổi nơi lưu..." VerticalAlignment="Center" />
-                                            </Button>
-                                            <Button Style="{StaticResource ActionSettingsButton}" Padding="9,4" MinHeight="28" FontSize="11.5"
-                                                    ToolTip="Đồng bộ 2 chiều ngay lập tức với thư mục Đám mây" Click="SyncNow_Click">
-                                                <TextBlock x:Name="TxtSyncNowBtn" Text="Đồng bộ ngay" VerticalAlignment="Center" />
-                                            </Button>
-                                        </StackPanel>
-                                    </Grid>
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>

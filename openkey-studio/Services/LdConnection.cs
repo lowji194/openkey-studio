@@ -261,12 +261,40 @@ public sealed class LdConnection : IDisposable
         return (res.onlineDevices, res.adbPath, res.emulatorName);
     }
 
+    private static string? EnsureExtractedApk()
+    {
+        try
+        {
+            string dst = Path.Combine(Models.AppConfig.AppDataDir, "LdVnIme.apk");
+            Directory.CreateDirectory(Models.AppConfig.AppDataDir);
+            var asm = typeof(LdConnection).Assembly;
+            string? resName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith("LdVnIme.apk", StringComparison.OrdinalIgnoreCase));
+            if (resName != null)
+            {
+                using Stream? src = asm.GetManifestResourceStream(resName);
+                if (src != null)
+                {
+                    using var fs = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.Read);
+                    src.CopyTo(fs);
+                    return dst;
+                }
+            }
+            string fallback = Path.Combine(AppContext.BaseDirectory, "Assets", "LdVnIme.apk");
+            return File.Exists(fallback) ? fallback : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public Task<(bool Ok, string Message)> InstallAndEnableImeAsync(string? overrideAdb = null, string? overrideSerial = null)
     {
         return Task.Run(() =>
         {
-            string apkPath = Path.Combine(AppContext.BaseDirectory, "Assets", "LdVnIme.apk");
-            if (!File.Exists(apkPath))
+            string? apkPath = EnsureExtractedApk();
+            if (string.IsNullOrEmpty(apkPath) || !File.Exists(apkPath))
             {
                 return (false, "Không tìm thấy gói bàn phím đi kèm ứng dụng.");
             }

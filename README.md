@@ -25,7 +25,6 @@
   - Bấm đúp `Space` tự tạo dấu chấm và khoảng trắng (`. `).
   - Tự sửa lỗi đảo phím Telex (`khôgn` → `không`, `cugnx` → `cũng`, `thahfn` → `thành`), đặt sai dấu thanh (`trưòng` → `trường`, `qủa` → `quả`), lặp phím (`làmm` → `làm`), trượt phím kề QWERTY (`khômg` → `không`) mà không đụng vào từ tiếng Anh hay viết tắt chat (`ko`, `dc`, `rùi`).
 - **Trường hợp đặc biệt theo ứng dụng:** Tự động ép chế độ `EN` / `VI` / `Bỏ qua bộ gõ` cho từng game hoặc ứng dụng bạn chọn (nhận diện được cả tiến trình quyền Administrator và lưu bền vững biểu tượng `.exe`).
-- **Sao lưu & Đồng bộ tự động:** Tự động nhận diện thư mục **Google Drive / DriveSync / OneDrive / Dropbox** sẵn có trên máy để sao lưu tức thì cài đặt, gõ tắt & ngoại lệ khi có thay đổi và tự khôi phục khi cài lên máy mới (không cần cấu hình phức tạp hay xuất tệp thủ công).
 - **Gõ tắt linh hoạt:** Hoạt động ở cả hai chế độ `VI` và `EN`, xuất nguyên văn đúng như nội dung bạn khai báo.
 - **Biểu tượng khay hệ thống trực quan:** Hiển thị chữ `V` / `E` sắc nét quen thuộc và **tự phát hào quang xanh ngọc** khi giả lập đang mở ô nhập chữ.
 

@@ -28,15 +28,11 @@ public partial class App : System.Windows.Application
     private Forms.NotifyIcon? _trayIcon;
     private Forms.ToolStripMenuItem? _langMenuItem;
     private Forms.ToolStripMenuItem? _ldStatusMenuItem;
-    private System.Threading.Timer? _cloudSyncTimer;
-    private SynchronizationContext? _uiSync;
-    private DateTime _lastSyncUtc = DateTime.MinValue;
 
     public AppConfig Config { get; private set; } = null!;
     public LdConnection LdConn { get; private set; } = null!;
     public KeyboardHookService HookService { get; private set; } = null!;
     public List<MacroItem> Macros { get; } = new();
-    public DateTime? LastAutoSyncLocalTime { get; private set; }
     private MainWindow? _mainWindow;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -53,14 +49,9 @@ public partial class App : System.Windows.Application
         }
 
         var syncCtx = new Forms.WindowsFormsSynchronizationContext();
-        _uiSync = syncCtx;
         SynchronizationContext.SetSynchronizationContext(syncCtx);
 
-        // If running on a fresh machine that has an existing cloud backup, restore automatically
-        CloudBackupService.TryAutoRestoreOnFreshMachine();
-
         Config = AppConfig.Load();
-        CloudBackupService.EnsureFolderConfigured(Config);
 
         LdConn = new LdConnection(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdAutoDetect);
         LdConn.StatusChanged += () =>
@@ -84,10 +75,6 @@ public partial class App : System.Windows.Application
         LoadMacrosFromDisk();
         LdConn.UpdateTarget(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdBridgeEnabled, Config.LdAutoDetect);
         LdConn.Start();
-
-        // Initial automatic cloud backup/sync & 30s background check for updates from other PCs
-        RunAutoSyncTick(isStartup: true);
-        _cloudSyncTimer = new System.Threading.Timer(_ => RunAutoSyncTick(isStartup: false), null, 30_000, 30_000);
 
         ApplyRunWithWindows(Config.RunWithWindows);
 
@@ -145,114 +132,8 @@ public partial class App : System.Windows.Application
         {
             Directory.CreateDirectory(AppConfig.AppDataDir);
             NativeEngine.ok_macro_save_file(AppConfig.MacroPath);
-            SyncCloudBackupIfEnabled();
         }
         catch { }
-    }
-
-    public void SyncCloudBackupIfEnabled()
-    {
-        if (!Config.CloudSyncEnabled) return;
-        CloudBackupService.EnsureFolderConfigured(Config);
-        DateTime? pushed = CloudBackupService.PushToFolder(Config.SyncFolderPath, Config, Macros.Count);
-        if (pushed.HasValue)
-        {
-            _lastSyncUtc = pushed.Value;
-            LastAutoSyncLocalTime = pushed.Value.ToLocalTime();
-            _uiSync?.Post(_ => _mainWindow?.RefreshSyncStatusUi(), null);
-        }
-    }
-
-    public bool SyncNowTwoWay()
-    {
-        CloudBackupService.EnsureFolderConfigured(Config);
-        if (CloudBackupService.PullIfNewerFromOtherMachine(Config.SyncFolderPath, _lastSyncUtc, out DateTime remoteUtc))
-        {
-            _lastSyncUtc = remoteUtc;
-            LastAutoSyncLocalTime = remoteUtc.ToLocalTime();
-            ReloadAllFromDisk();
-            _uiSync?.Post(_ => _mainWindow?.RefreshAllAfterSync(), null);
-            return true;
-        }
-
-        if (!File.Exists(AppConfig.ConfigPath)) Config.Save();
-        if (!File.Exists(AppConfig.MacroPath)) SaveMacrosToDisk();
-        SyncCloudBackupIfEnabled();
-        return false;
-    }
-
-    private void RunAutoSyncTick(bool isStartup)
-    {
-        if (!Config.CloudSyncEnabled || string.IsNullOrWhiteSpace(Config.SyncFolderPath)) return;
-
-        try
-        {
-            if (CloudBackupService.PullIfNewerFromOtherMachine(Config.SyncFolderPath, _lastSyncUtc, out DateTime remoteUtc))
-            {
-                _lastSyncUtc = remoteUtc;
-                LastAutoSyncLocalTime = remoteUtc.ToLocalTime();
-                _uiSync?.Post(_ =>
-                {
-                    ReloadAllFromDisk();
-                    _mainWindow?.RefreshAllAfterSync();
-                }, null);
-                return;
-            }
-
-            if (isStartup)
-            {
-                if (!File.Exists(AppConfig.ConfigPath)) Config.Save();
-                var meta = CloudBackupService.TryReadMeta(Config.SyncFolderPath);
-                if (meta == null)
-                {
-                    SyncCloudBackupIfEnabled();
-                }
-                else
-                {
-                    LastAutoSyncLocalTime = meta.UpdatedUtc.ToLocalTime();
-                    _uiSync?.Post(_ => _mainWindow?.RefreshSyncStatusUi(), null);
-                }
-            }
-        }
-        catch { }
-    }
-
-    public void ReloadAllFromDisk()
-    {
-        var reloaded = AppConfig.Load();
-        // Copy reloaded settings onto the active Config instance
-        Config.VietnameseEnabled = reloaded.VietnameseEnabled;
-        Config.InputType = reloaded.InputType;
-        Config.CodeTable = reloaded.CodeTable;
-        Config.SwitchHotkey = reloaded.SwitchHotkey;
-        Config.CheckSpelling = reloaded.CheckSpelling;
-        Config.RestoreIfWrongSpelling = reloaded.RestoreIfWrongSpelling;
-        Config.UseModernOrthography = reloaded.UseModernOrthography;
-        Config.FreeMark = reloaded.FreeMark;
-        Config.FixRecommendBrowser = reloaded.FixRecommendBrowser;
-        Config.RunWithWindows = reloaded.RunWithWindows;
-        Config.UseSpecialAppRules = reloaded.UseSpecialAppRules;
-        Config.SpecialRules = reloaded.SpecialRules;
-        Config.UseMacro = reloaded.UseMacro;
-        Config.AutoCapitalizeSentence = reloaded.AutoCapitalizeSentence;
-        Config.DoubleSpaceToPeriod = reloaded.DoubleSpaceToPeriod;
-        Config.AutoFixSpelling = reloaded.AutoFixSpelling;
-        Config.LdBridgeEnabled = reloaded.LdBridgeEnabled;
-        Config.LdAutoDetect = reloaded.LdAutoDetect;
-        Config.LdInstantClipboardPaste = reloaded.LdInstantClipboardPaste;
-        Config.LdForceSocketMode = reloaded.LdForceSocketMode;
-        Config.LdAdbPath = reloaded.LdAdbPath;
-        Config.LdSerial = reloaded.LdSerial;
-        Config.LdPort = reloaded.LdPort;
-        Config.CloudSyncEnabled = reloaded.CloudSyncEnabled;
-        Config.SyncFolderPath = reloaded.SyncFolderPath;
-
-        LoadMacrosFromDisk();
-        HookService.SyncEngineConfig();
-        HookService.ReevaluateForegroundRules();
-        ApplyRunWithWindows(Config.RunWithWindows);
-        LdConn.UpdateTarget(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdBridgeEnabled, Config.LdAutoDetect);
-        UpdateTrayUi();
     }
 
     public void ApplyRunWithWindows(bool enable)
@@ -414,9 +295,7 @@ public partial class App : System.Windows.Application
 
     public void ShutdownApp()
     {
-        _cloudSyncTimer?.Dispose();
         Config.Save();
-        SyncCloudBackupIfEnabled();
         HookService.Dispose();
         LdConn.Dispose();
         if (_trayIcon != null)

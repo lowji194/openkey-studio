@@ -52,6 +52,14 @@ public partial class App : System.Windows.Application
         SynchronizationContext.SetSynchronizationContext(syncCtx);
 
         Config = AppConfig.Load();
+        if (string.IsNullOrWhiteSpace(Config.SyncFolderPath))
+        {
+            var detected = CloudBackupService.DetectDefaultCloudFolder();
+            if (detected.HasValue)
+            {
+                Config.SyncFolderPath = detected.Value.FolderPath;
+            }
+        }
 
         LdConn = new LdConnection(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdAutoDetect);
         LdConn.StatusChanged += () =>
@@ -132,8 +140,55 @@ public partial class App : System.Windows.Application
         {
             Directory.CreateDirectory(AppConfig.AppDataDir);
             NativeEngine.ok_macro_save_file(AppConfig.MacroPath);
+            SyncCloudBackupIfEnabled();
         }
         catch { }
+    }
+
+    public void SyncCloudBackupIfEnabled()
+    {
+        if (Config.CloudSyncEnabled && !string.IsNullOrWhiteSpace(Config.SyncFolderPath))
+        {
+            CloudBackupService.SyncToFolder(Config.SyncFolderPath, Config, Macros.Count);
+        }
+    }
+
+    public void ReloadAllFromDisk()
+    {
+        var reloaded = AppConfig.Load();
+        // Copy reloaded settings onto the active Config instance
+        Config.VietnameseEnabled = reloaded.VietnameseEnabled;
+        Config.InputType = reloaded.InputType;
+        Config.CodeTable = reloaded.CodeTable;
+        Config.SwitchHotkey = reloaded.SwitchHotkey;
+        Config.CheckSpelling = reloaded.CheckSpelling;
+        Config.RestoreIfWrongSpelling = reloaded.RestoreIfWrongSpelling;
+        Config.UseModernOrthography = reloaded.UseModernOrthography;
+        Config.FreeMark = reloaded.FreeMark;
+        Config.FixRecommendBrowser = reloaded.FixRecommendBrowser;
+        Config.RunWithWindows = reloaded.RunWithWindows;
+        Config.UseSpecialAppRules = reloaded.UseSpecialAppRules;
+        Config.SpecialRules = reloaded.SpecialRules;
+        Config.UseMacro = reloaded.UseMacro;
+        Config.AutoCapitalizeSentence = reloaded.AutoCapitalizeSentence;
+        Config.DoubleSpaceToPeriod = reloaded.DoubleSpaceToPeriod;
+        Config.AutoFixSpelling = reloaded.AutoFixSpelling;
+        Config.LdBridgeEnabled = reloaded.LdBridgeEnabled;
+        Config.LdAutoDetect = reloaded.LdAutoDetect;
+        Config.LdInstantClipboardPaste = reloaded.LdInstantClipboardPaste;
+        Config.LdForceSocketMode = reloaded.LdForceSocketMode;
+        Config.LdAdbPath = reloaded.LdAdbPath;
+        Config.LdSerial = reloaded.LdSerial;
+        Config.LdPort = reloaded.LdPort;
+        Config.CloudSyncEnabled = reloaded.CloudSyncEnabled;
+        Config.SyncFolderPath = reloaded.SyncFolderPath;
+
+        LoadMacrosFromDisk();
+        HookService.SyncEngineConfig();
+        HookService.ReevaluateForegroundRules();
+        ApplyRunWithWindows(Config.RunWithWindows);
+        LdConn.UpdateTarget(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdBridgeEnabled, Config.LdAutoDetect);
+        UpdateTrayUi();
     }
 
     public void ApplyRunWithWindows(bool enable)

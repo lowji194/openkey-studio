@@ -279,7 +279,7 @@
                                     </Grid>
                                 </Border>
 
-                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,10">
+                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,10" Margin="0,0,0,10">
                                     <StackPanel>
                                         <TextBlock Text="Hỗ trợ gõ thông minh" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource GlassAccent}" Margin="0,0,0,6" />
                                         <Grid>
@@ -299,6 +299,36 @@
                                                       Checked="GeneralOption_Changed" Unchecked="GeneralOption_Changed" />
                                         </Grid>
                                     </StackPanel>
+                                </Border>
+
+                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="15,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <CheckBox x:Name="ChkCloudSync" Content="Tự đồng bộ cài đặt qua thư mục Drive / OneDrive" Margin="0,0,0,2"
+                                                      ToolTip="Tự động lưu cài đặt, gõ tắt và ngoại lệ sang thư mục đồng bộ đám mây trên máy"
+                                                      Checked="CloudSync_Changed" Unchecked="CloudSync_Changed" />
+                                            <TextBlock x:Name="TxtCloudSyncPath" Text="Chưa chọn thư mục đồng bộ" FontSize="11" Foreground="{StaticResource GlassSubtle}"
+                                                       Margin="22,0,0,0" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource SemanticPillButton}" Padding="9,4" MinHeight="28" FontSize="11.5" Margin="0,0,6,0"
+                                                    ToolTip="Chọn thư mục DriveSync / OneDrive / Google Drive" Click="PickSyncFolder_Click">
+                                                <TextBlock Text="Thư mục..." VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button Style="{StaticResource ActionSettingsButton}" Padding="9,4" MinHeight="28" FontSize="11.5" Margin="0,0,6,0"
+                                                    ToolTip="Xuất toàn bộ cài đặt ra một tệp .okbackup" Click="ExportBackup_Click">
+                                                <TextBlock Text="Sao lưu" VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button Style="{StaticResource ActionAddButton}" Padding="9,4" MinHeight="28" FontSize="11.5"
+                                                    ToolTip="Khôi phục từ thư mục Đám mây hoặc tệp .okbackup" Click="RestoreBackup_Click">
+                                                <TextBlock Text="Khôi phục" VerticalAlignment="Center" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>

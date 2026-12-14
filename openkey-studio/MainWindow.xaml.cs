@@ -63,8 +63,28 @@ public partial class MainWindow : Window
         TxtLdSerial.Text = c.LdSerial;
         TxtLdPort.Text = c.LdPort.ToString();
 
+        ChkCloudSync.IsChecked = c.CloudSyncEnabled;
+        UpdateSyncFolderHint();
+
         _loading = false;
         LoadDonateQrForPayload("25000|Moi coc ca phe", "25.000đ");
+    }
+
+    private void UpdateSyncFolderHint()
+    {
+        var c = _app.Config;
+        if (string.IsNullOrWhiteSpace(c.SyncFolderPath))
+        {
+            TxtCloudSyncPath.Text = "Chưa phát hiện thư mục Drive / OneDrive — có thể chọn thủ công hoặc Sao lưu tệp";
+        }
+        else if (c.CloudSyncEnabled)
+        {
+            TxtCloudSyncPath.Text = $"Đang tự đồng bộ: {c.SyncFolderPath}";
+        }
+        else
+        {
+            TxtCloudSyncPath.Text = $"Sẵn sàng đồng bộ: {c.SyncFolderPath}";
+        }
     }
 
     private static string FormatFriendlyAppName(string exe) =>
@@ -196,9 +216,149 @@ public partial class MainWindow : Window
 
         _app.HookService.SyncEngineConfig();
         c.Save();
+        _app.SyncCloudBackupIfEnabled();
         _app.HookService.ReevaluateForegroundRules();
         _app.UpdateTrayUi();
         RefreshLiveStatus();
+    }
+
+    private void CloudSync_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !IsLoaded) return;
+        var c = _app.Config;
+        bool enable = ChkCloudSync.IsChecked == true;
+        if (enable && string.IsNullOrWhiteSpace(c.SyncFolderPath))
+        {
+            var detected = Services.CloudBackupService.DetectDefaultCloudFolder();
+            if (detected.HasValue)
+            {
+                c.SyncFolderPath = detected.Value.FolderPath;
+            }
+            else
+            {
+                var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Chọn thư mục Drive / OneDrive để đồng bộ cài đặt" };
+                if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+                {
+                    c.SyncFolderPath = Path.Combine(dlg.FolderName, Services.CloudBackupService.BackupFolderName);
+                }
+                else
+                {
+                    _loading = true;
+                    ChkCloudSync.IsChecked = false;
+                    _loading = false;
+                    return;
+                }
+            }
+        }
+
+        c.CloudSyncEnabled = enable;
+        c.Save();
+        _app.SyncCloudBackupIfEnabled();
+        UpdateSyncFolderHint();
+    }
+
+    private void PickSyncFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Chọn thư mục đồng bộ (Google Drive / DriveSync / OneDrive / Dropbox)"
+        };
+        if (!string.IsNullOrWhiteSpace(_app.Config.SyncFolderPath) && Directory.Exists(_app.Config.SyncFolderPath))
+        {
+            dlg.InitialDirectory = Path.GetDirectoryName(_app.Config.SyncFolderPath) ?? _app.Config.SyncFolderPath;
+        }
+        if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+        {
+            string picked = dlg.FolderName;
+            string folder = Path.GetFileName(picked).Equals(Services.CloudBackupService.BackupFolderName, StringComparison.OrdinalIgnoreCase)
+                ? picked
+                : Path.Combine(picked, Services.CloudBackupService.BackupFolderName);
+
+            _app.Config.SyncFolderPath = folder;
+            _app.Config.CloudSyncEnabled = true;
+            _loading = true;
+            ChkCloudSync.IsChecked = true;
+            _loading = false;
+            _app.Config.Save();
+            _app.SyncCloudBackupIfEnabled();
+            UpdateSyncFolderHint();
+        }
+    }
+
+    private void ExportBackup_Click(object sender, RoutedEventArgs e)
+    {
+        string initial = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        if (!string.IsNullOrWhiteSpace(_app.Config.SyncFolderPath))
+        {
+            string? parent = Path.GetDirectoryName(_app.Config.SyncFolderPath);
+            if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent)) initial = parent;
+        }
+
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Lưu bản sao lưu cài đặt OpenKey Studio",
+            Filter = "OpenKey Studio Backup (*.okbackup)|*.okbackup|ZIP Archive (*.zip)|*.zip",
+            FileName = $"OpenKeyStudio-Backup-{DateTime.Now:yyyyMMdd}.okbackup",
+            InitialDirectory = initial
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            _app.Config.Save();
+            _app.SaveMacrosToDisk();
+            Services.CloudBackupService.ExportArchive(dlg.FileName, _app.Config, _app.Macros.Count);
+            System.Windows.MessageBox.Show(this,
+                $"Đã xuất bản sao lưu thành công tới:\n{dlg.FileName}",
+                "OpenKey Studio", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void RestoreBackup_Click(object sender, RoutedEventArgs e)
+    {
+        string? syncFolder = _app.Config.SyncFolderPath;
+        var meta = Services.CloudBackupService.TryReadMeta(syncFolder);
+        if (meta != null && !string.IsNullOrWhiteSpace(syncFolder))
+        {
+            var choice = System.Windows.MessageBox.Show(this,
+                $"Tìm thấy bản đồng bộ trên Đám mây:\n• Thư mục: {syncFolder}\n• Máy: {meta.MachineName}\n• Cập nhật lúc: {meta.UpdatedUtc.ToLocalTime():HH:mm dd/MM/yyyy}\n• Gõ tắt: {meta.MacroCount} | Ngoại lệ: {meta.SpecialRuleCount}\n\nBấm YES để khôi phục ngay từ thư mục Đám mây.\nBấm NO để chọn một tệp .okbackup khác.",
+                "Khôi phục cài đặt OpenKey Studio",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question);
+
+            if (choice == MessageBoxResult.Cancel) return;
+            if (choice == MessageBoxResult.Yes)
+            {
+                ApplyRestoreFromPath(syncFolder);
+                return;
+            }
+        }
+
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Chọn tệp sao lưu OpenKey Studio",
+            Filter = "OpenKey Studio Backup (*.okbackup;*.zip)|*.okbackup;*.zip|Tất cả (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            ApplyRestoreFromPath(dlg.FileName);
+        }
+    }
+
+    private void ApplyRestoreFromPath(string sourcePath)
+    {
+        var (ok, msg) = Services.CloudBackupService.RestoreFromArchiveOrFolder(sourcePath, _app.Config);
+        if (ok)
+        {
+            _app.ReloadAllFromDisk();
+            LoadFromConfig();
+            RefreshMacroList();
+            RefreshAppRulesList();
+            RefreshLiveStatus();
+            System.Windows.MessageBox.Show(this, msg, "OpenKey Studio", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            System.Windows.MessageBox.Show(this, msg, "OpenKey Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void LdOption_Changed(object sender, RoutedEventArgs e)
@@ -211,6 +371,7 @@ public partial class MainWindow : Window
         c.LdForceSocketMode = ChkLdForce.IsChecked == true;
 
         c.Save();
+        _app.SyncCloudBackupIfEnabled();
         _app.LdConn.UpdateTarget(c.LdAdbPath, c.LdSerial, c.LdPort, c.LdBridgeEnabled, c.LdAutoDetect);
         RefreshLiveStatus();
         _app.UpdateTrayUi();
@@ -220,6 +381,7 @@ public partial class MainWindow : Window
     {
         var dlg = new SpecialRulesWindow(_app) { Owner = this };
         dlg.ShowDialog();
+        _app.SyncCloudBackupIfEnabled();
         RefreshAppRulesList();
         RefreshLiveStatus();
         _app.UpdateTrayUi();
@@ -236,6 +398,7 @@ public partial class MainWindow : Window
             c.LdPort = port;
         }
         c.Save();
+        _app.SyncCloudBackupIfEnabled();
         _app.LdConn.UpdateTarget(c.LdAdbPath, c.LdSerial, c.LdPort, c.LdBridgeEnabled, c.LdAutoDetect);
         _app.LdConn.RequestReconnect();
         RefreshLiveStatus();

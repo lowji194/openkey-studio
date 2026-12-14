@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Hướng dẫn cài đặt OpenKey Studio"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="580" Height="490"
+        Width="610"
+        SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -36,10 +37,10 @@
                 <!-- Header -->
                 <Grid Grid.Row="0" Margin="2,0,2,12" MouseLeftButtonDown="Header_MouseDown" Background="Transparent">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Image Source="pack://application:,,,/Assets/app.ico" Width="22" Height="22" Margin="0,0,9,0" />
+                        <Image Source="pack://application:,,,/Assets/app.ico" Width="24" Height="24" Margin="0,0,10,0" />
                         <StackPanel>
-                            <TextBlock Text="Hướng dẫn cài đặt ban đầu" FontSize="15" FontWeight="Bold" Foreground="{StaticResource GlassInk}" />
-                            <TextBlock Text="Thiết lập nhanh trong 1 phút cho Windows &amp; giả lập Android" FontSize="11.5" Foreground="{StaticResource GlassMuted}" />
+                            <TextBlock Text="Hướng dẫn sử dụng OpenKey Studio" FontSize="15" FontWeight="Bold" Foreground="{StaticResource GlassInk}" />
+                            <TextBlock Text="Mẹo thao tác nhanh giúp gõ tiếng Việt mượt mà trên Windows &amp; giả lập" FontSize="11.5" FontStyle="Italic" Foreground="{StaticResource GlassMuted}" Margin="0,1,0,0" />
                         </StackPanel>
                     </StackPanel>
                     <Button Style="{StaticResource ActionDangerButton}" Width="30" Height="28" Padding="0" HorizontalAlignment="Right" ToolTip="Đóng" Click="Done_Click">
@@ -47,31 +48,66 @@
                     </Button>
                 </Grid>
 
-                <!-- 3 Step Cards -->
+                <!-- 3 Usage Cards with clear hierarchy (Bold, Italic, semantic accent highlights) -->
                 <StackPanel Grid.Row="1">
-                    <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="13,10" Margin="0,0,0,9">
+                    <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="0,0,0,9">
                         <StackPanel>
-                            <TextBlock Text="1. Gõ tiếng Việt &amp; Quy tắc thông minh" FontSize="13" FontWeight="Bold" Foreground="{StaticResource GlassAccent}" Margin="0,0,0,4" />
-                            <TextBlock Text="• Nhấn Ctrl + Shift để chuyển nhanh giữa Tiếng Việt (V) và Tiếng Anh (E)." FontSize="12" Foreground="{StaticResource GlassInk}" Margin="0,0,0,2" TextWrapping="Wrap" />
-                            <TextBlock Text="• Hỗ trợ tự viết hoa đầu câu, bấm đúp Space tạo dấu chấm (. ) và tự sửa chính tả." FontSize="12" Foreground="{StaticResource GlassInk}" Margin="0,0,0,2" TextWrapping="Wrap" />
-                            <TextBlock Text="• Dùng Trường hợp đặc biệt để tự động chuyển sang EN khi mở game." FontSize="12" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,8,0">
+                                    <TextBlock Text="Bước 1" FontSize="11" FontWeight="Bold" Foreground="#0B63CE" />
+                                </Border>
+                                <TextBlock Text="Gõ tiếng Việt &amp; Chuyển chế độ nhanh" FontSize="13" FontWeight="Bold" Foreground="#0B63CE" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" Margin="0,0,0,4" TextWrapping="Wrap">
+                                <Run Text="• Nhấn " /><Run Text="Ctrl + Shift" FontWeight="Bold" Foreground="#0B63CE" /><Run Text=" " /><Run Text="(hoặc bấm trực tiếp vào chữ " FontStyle="Italic" Foreground="#475569" /><Run Text="V / E" FontWeight="Bold" FontStyle="Italic" Foreground="#1E293B" /><Run Text=" ở góc màn hình)" FontStyle="Italic" Foreground="#475569" /><Run Text=" để đổi nhanh giữa " /><Run Text="Tiếng Việt (V)" FontWeight="Bold" Foreground="#E11D48" /><Run Text=" và " /><Run Text="Tiếng Anh (E)" FontWeight="Bold" Foreground="#0B63CE" /><Run Text="." />
+                            </TextBlock>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" Margin="0,0,0,4" TextWrapping="Wrap">
+                                <Run Text="• Gõ tự nhiên không lo sót dấu: hỗ trợ " /><Run Text="tự viết hoa đầu câu" FontWeight="SemiBold" Foreground="#1E293B" /><Run Text=", " /><Run Text="bấm đúp Space" FontWeight="SemiBold" Foreground="#0B63CE" /><Run Text=" tạo dấu chấm và " /><Run Text="tự sửa lỗi chính tả khi gõ nhanh" FontStyle="Italic" Foreground="#475569" /><Run Text="." />
+                            </TextBlock>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap">
+                                <Run Text="• Mở tab " /><Run Text="Trường hợp đặc biệt" FontWeight="Bold" Foreground="#0B63CE" /><Run Text=" để app hoặc game bạn chọn " /><Run Text="tự động chuyển sang Tiếng Anh / Tiếng Việt" FontStyle="Italic" Foreground="#475569" /><Run Text=" ngay khi bấm vào cửa sổ." />
+                            </TextBlock>
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="13,10" Margin="0,0,0,9">
+                    <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="0,0,0,9">
                         <StackPanel>
-                            <TextBlock Text="2. Cài bàn phím cho Giả lập (LDPlayer, Nox, MuMu, BlueStacks, MEmu)" FontSize="13" FontWeight="Bold" Foreground="{StaticResource GlassAccent}" Margin="0,0,0,4" />
-                            <TextBlock Text="• Mở giả lập Android trước (với BlueStacks, bật ADB trong Settings → Advanced)." FontSize="12" Foreground="{StaticResource GlassInk}" Margin="0,0,0,2" TextWrapping="Wrap" />
-                            <TextBlock Text="• Bấm nút Cài &amp; Bật bàn phím vào giả lập ở bên dưới để tự cài 1 chạm." FontSize="12" Foreground="{StaticResource GlassInk}" Margin="0,0,0,2" TextWrapping="Wrap" />
-                            <TextBlock Text="• Khi bấm vào ô chat trong giả lập, icon V ở góc màn hình sẽ phát sáng xanh ngọc." FontSize="12" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,8,0">
+                                    <TextBlock Text="Bước 2" FontSize="11" FontWeight="Bold" Foreground="#047857" />
+                                </Border>
+                                <TextBlock Text="Gõ tiếng Việt mượt trên Giả lập" FontSize="13" FontWeight="Bold" Foreground="#047857" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" Margin="0,0,0,4" TextWrapping="Wrap">
+                                <Run Text="• Mở giả lập " /><Run Text="(LDPlayer, Nox, MuMu, BlueStacks, MEmu)" FontWeight="SemiBold" Foreground="#1E293B" /><Run Text=", rồi nhấn nút " /><Run Text="Cài &amp; Bật bàn phím vào giả lập" FontWeight="Bold" Foreground="#047857" /><Run Text=" ở góc trái bên dưới " /><Run Text="(chỉ cần cài 1 lần duy nhất)" FontStyle="Italic" Foreground="#475569" /><Run Text="." />
+                            </TextBlock>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap">
+                                <Run Text="• Khi bấm vào ô chat trong giả lập, biểu tượng " /><Run Text="V sẽ phát sáng xanh ngọc" FontWeight="Bold" Foreground="#047857" /><Run Text=" — lúc này bạn có thể gõ tiếng Việt đầy đủ dấu và " /><Run Text="dán Ctrl + V" FontWeight="SemiBold" Foreground="#0B63CE" /><Run Text=" tức thì." />
+                            </TextBlock>
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="13,10">
+                    <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,11">
                         <StackPanel>
-                            <TextBlock Text="3. Thu gọn tiện lợi từ lần mở sau" FontSize="13" FontWeight="Bold" Foreground="{StaticResource GlassAccent}" Margin="0,0,0,4" />
-                            <TextBlock Text="• Từ lần chạy thứ 2 trở đi, ứng dụng sẽ chạy ngầm và chỉ hiện biểu tượng V / E ở khay hệ thống (góc dưới bên phải Taskbar) để không làm phiền màn hình." FontSize="12" Foreground="{StaticResource GlassInk}" Margin="0,0,0,2" TextWrapping="Wrap" />
-                            <TextBlock Text="• Nhấp đúp chuột vào icon khay hệ thống bất cứ lúc nào để mở lại bảng cài đặt." FontSize="12" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Border Background="#F5F3FF" BorderBrush="#DDD6FE" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,8,0">
+                                    <TextBlock Text="Bước 3" FontSize="11" FontWeight="Bold" Foreground="#6D28D9" />
+                                </Border>
+                                <TextBlock Text="Thu gọn tiện lợi &amp; Đồng bộ cài đặt" FontSize="13" FontWeight="Bold" Foreground="#6D28D9" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" Margin="0,0,0,4" TextWrapping="Wrap">
+                                <Run Text="• Bấm " /><Run Text="Thu gọn" FontWeight="Bold" Foreground="#475569" /><Run Text=" để app nằm gọn ở góc dưới bên phải màn hình — " /><Run Text="nhấp đúp vào biểu tượng V / E" FontStyle="Italic" Foreground="#475569" /><Run Text=" bất cứ lúc nào để mở lại bảng điều khiển." />
+                            </TextBlock>
+
+                            <TextBlock FontSize="12.2" LineHeight="18.5" Foreground="{StaticResource GlassInk}" TextWrapping="Wrap">
+                                <Run Text="• Vào tab " /><Run Text="Đồng bộ" FontWeight="Bold" Foreground="#6D28D9" /><Run Text=" đăng nhập GitHub 1 lần để tự sao lưu trọn bộ " /><Run Text="cài đặt, ứng dụng ngoại lệ và từ gõ tắt" FontStyle="Italic" Foreground="#475569" /><Run Text=" khi đổi máy." />
+                            </TextBlock>
                         </StackPanel>
                     </Border>
 
@@ -79,11 +115,12 @@
                 </StackPanel>
 
                 <!-- Footer Buttons -->
-                <Grid Grid.Row="2" Margin="0,10,0,0">
+                <Grid Grid.Row="2" Margin="0,12,0,0">
                     <Button x:Name="BtnGuideInstallIme" Style="{StaticResource ActionAddButton}" HorizontalAlignment="Left" Click="InstallIme_Click">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="M 7 1 L 7 9 M 4 6.5 L 7 9.5 L 10 6.5 M 2 11 L 2 13 L 12 13 L 12 11" Stroke="#047857" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center" />
-                            <TextBlock Text="Cài &amp; Bật bàn phím vào giả lập" VerticalAlignment="Center" />
+                            <Path x:Name="IconGuideInstall" Data="M 7 1 L 7 9 M 4 6.5 L 7 9.5 L 10 6.5 M 2 11 L 2 13 L 12 13 L 12 11" Stroke="#047857" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <Path x:Name="SpinGuideInstall" Style="{StaticResource SpinnerArcStyle}" Stroke="#047857" Margin="0,0,6,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock x:Name="TxtGuideInstallBtn" Text="Cài &amp; Bật bàn phím vào giả lập" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
 

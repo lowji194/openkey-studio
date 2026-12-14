@@ -18,6 +18,9 @@ public partial class SetupGuideWindow : Window
     private async void InstallIme_Click(object sender, RoutedEventArgs e)
     {
         BtnGuideInstallIme.IsEnabled = false;
+        IconGuideInstall.Visibility = Visibility.Collapsed;
+        SpinGuideInstall.Visibility = Visibility.Visible;
+        TxtGuideInstallBtn.Text = "Đang cài đặt...";
         TxtGuideStatus.Text = "Đang tìm giả lập và cài đặt bàn phím...";
         TxtGuideStatus.Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216));
 
@@ -26,6 +29,9 @@ public partial class SetupGuideWindow : Window
         TxtGuideStatus.Foreground = new SolidColorBrush(ok
             ? Color.FromRgb(4, 120, 87)
             : Color.FromRgb(185, 28, 28));
+        SpinGuideInstall.Visibility = Visibility.Collapsed;
+        IconGuideInstall.Visibility = Visibility.Visible;
+        TxtGuideInstallBtn.Text = "Cài & Bật bàn phím vào giả lập";
         BtnGuideInstallIme.IsEnabled = true;
     }
 

@@ -66,6 +66,8 @@ internal static class Program
             ("telex ", "telex "),
             ("dc ", "được "),
             ("hcm ", "TP.HCM "),
+            ("tuwj nhieen bij lag gox phims bij sai lieen tucj ", "tự nhiên bị lag gõ phím bị sai liên tục "),
+            ("gif bij thif vif ", "gì bị thì vì "),
         };
 
         int fails = 0;

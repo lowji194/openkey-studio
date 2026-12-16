@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Forms = System.Windows.Forms;
 using OpenKeyStudio.Models;
@@ -163,7 +164,14 @@ public sealed class KeyboardHookService : IDisposable
     private static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+    private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+    private const uint SMTO_BLOCK = 0x0001;
 
     [DllImport("user32.dll")]
     private static extern bool MessageBeep(uint uType);
@@ -324,7 +332,7 @@ public sealed class KeyboardHookService : IDisposable
             NativeEngine.ok_reset_session();
         }
         ResetSmartTypingState(clearPendingCap: false);
-        _config.Save();
+        _uiSync.Post(_ => _config.Save(), null);
         NotifyStateChanged();
     }
 
@@ -471,7 +479,9 @@ public sealed class KeyboardHookService : IDisposable
 
         if (!string.IsNullOrEmpty(fullPath))
         {
-            AppIconHelper.RegisterExePath(exe, fullPath);
+            string exeCopy = exe;
+            string pathCopy = fullPath;
+            _ = Task.Run(() => AppIconHelper.RegisterExePath(exeCopy, pathCopy));
         }
 
         if (!forceEvaluate && IsTransientShellWindow(hwnd, exe))
@@ -641,15 +651,12 @@ public sealed class KeyboardHookService : IDisposable
             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
         }
 
-        // Ignore if CJK IME pad is open on a Windows app
+        // Ignore only when a CJK keyboard layout (JP/KO/ZH) is active and its IME pad is open.
+        // Never block WH_KEYBOARD_LL with synchronous SendMessage on busy US/VI windows.
         IntPtr fg = GetForegroundWindow();
-        if (fg != IntPtr.Zero && !EmulatorCatalog.IsEmulatorExe(exe))
+        if (fg != IntPtr.Zero && !EmulatorCatalog.IsEmulatorExe(exe) && IsCjkImeOpenFast(fg))
         {
-            IntPtr hIme = ImmGetDefaultIMEWnd(fg);
-            if (hIme != IntPtr.Zero && SendMessage(hIme, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero) != IntPtr.Zero)
-            {
-                return CallNextHookEx(_kbHook, nCode, wParam, lParam);
-            }
+            return CallNextHookEx(_kbHook, nCode, wParam, lParam);
         }
 
         bool useLdSocket = EmulatorCatalog.IsEmulatorExe(exe)
@@ -696,8 +703,7 @@ public sealed class KeyboardHookService : IDisposable
             }
             else
             {
-                SendBackspaces(1);
-                SendUnicodeString(". ");
+                SendCombinedInputs(false, 1, ". ", 0);
             }
 
             _swallowedKeyUps.Add(info.vkCode);
@@ -962,7 +968,7 @@ public sealed class KeyboardHookService : IDisposable
         {
             if (res.AppendControlVk == VK_RETURN) _ldConn.SendKey(ANDROID_KEYCODE_ENTER);
             else if (res.AppendControlVk == VK_BACK) _ldConn.SendKey(ANDROID_KEYCODE_DEL);
-            else SendVirtualKey((ushort)res.AppendControlVk);
+            else SendCombinedInputs(false, 0, null, res.AppendControlVk);
         }
         _swallowedKeyUps.Add(vk);
         return (IntPtr)(-1);
@@ -974,8 +980,7 @@ public sealed class KeyboardHookService : IDisposable
     {
         if (hasAutoFix)
         {
-            if (autoFixDel > 0 && autoFixDel < 64) SendBackspaces(autoFixDel);
-            if (!string.IsNullOrEmpty(autoFixReplace)) SendUnicodeString(autoFixReplace);
+            SendCombinedInputs(useShiftLeft: false, autoFixDel, autoFixReplace, 0);
             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
         }
 
@@ -992,35 +997,24 @@ public sealed class KeyboardHookService : IDisposable
         }
 
         int bs = res.BackspaceCount;
+        bool useShiftLeft = false;
+        string prefixText = "";
         if (_config.FixRecommendBrowser && res.ExtCode != 4 && res.Code == NativeEngine.CodeWillProcess && bs > 0)
         {
             if (ChromiumExes.Contains(exe))
             {
-                SendShiftLeft();
+                useShiftLeft = true;
                 if (bs == 1) bs--;
             }
             else if (FirefoxExes.Contains(exe))
             {
-                SendUnicodeString("\u202F");
+                prefixText = "\u202F";
                 bs++;
             }
         }
 
-        if (bs > 0 && bs < 64)
-        {
-            SendBackspaces(bs);
-        }
-
-        string text = res.GetText();
-        if (!string.IsNullOrEmpty(text))
-        {
-            SendUnicodeString(text);
-        }
-
-        if (res.AppendControlVk != 0)
-        {
-            SendVirtualKey((ushort)res.AppendControlVk);
-        }
+        string text = prefixText + res.GetText();
+        SendCombinedInputs(useShiftLeft, bs, text, res.AppendControlVk);
 
         _swallowedKeyUps.Add(vk);
         return (IntPtr)(-1);
@@ -1047,66 +1041,69 @@ public sealed class KeyboardHookService : IDisposable
         }, null);
     }
 
-    private static void SendBackspaces(int count)
+    private static bool IsCjkImeOpenFast(IntPtr fg)
     {
-        var inputs = new INPUT[count * 2];
-        for (int i = 0; i < count; i++)
+        uint tid = GetWindowThreadProcessId(fg, out _);
+        if (tid == 0) return false;
+        ushort langId = (ushort)((ulong)GetKeyboardLayout(tid) & 0xFFFF);
+        // Only Japanese (0x0411), Korean (0x0412), Chinese (0x0404/0x0804/0x0C04/0x1004/0x1404) use CJK IME
+        if (langId is not (0x0411 or 0x0412 or 0x0404 or 0x0804 or 0x0C04 or 0x1004 or 0x1404))
         {
-            inputs[i * 2] = new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                ki = new KEYBDINPUT { wVk = VK_BACK, dwFlags = 0, dwExtraInfo = (IntPtr)1 }
-            };
-            inputs[i * 2 + 1] = new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                ki = new KEYBDINPUT { wVk = VK_BACK, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 }
-            };
+            return false;
         }
+        IntPtr hIme = ImmGetDefaultIMEWnd(fg);
+        if (hIme == IntPtr.Zero) return false;
+        IntPtr ok = SendMessageTimeout(hIme, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK, 10, out IntPtr result);
+        return ok != IntPtr.Zero && result != IntPtr.Zero;
+    }
+
+    private static void SendCombinedInputs(bool useShiftLeft, int backspaces, string? text, int appendControlVk)
+    {
+        int bsCount = (backspaces > 0 && backspaces < 64) ? backspaces : 0;
+        int textLen = text?.Length ?? 0;
+        int total = (useShiftLeft ? 4 : 0) + (bsCount * 2) + (textLen * 2) + (appendControlVk != 0 ? 2 : 0);
+        if (total == 0) return;
+
+        var inputs = new INPUT[total];
+        int idx = 0;
+
+        if (useShiftLeft)
+        {
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = VK_LSHIFT, dwFlags = 0, dwExtraInfo = (IntPtr)1 } };
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = (ushort)Keys.Left, dwFlags = KEYEVENTF_EXTENDEDKEY, dwExtraInfo = (IntPtr)1 } };
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = (ushort)Keys.Left, dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } };
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = VK_LSHIFT, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } };
+        }
+
+        for (int i = 0; i < bsCount; i++)
+        {
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = VK_BACK, dwFlags = 0, dwExtraInfo = (IntPtr)1 } };
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = VK_BACK, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } };
+        }
+
+        for (int i = 0; i < textLen; i++)
+        {
+            ushort ch = text![i];
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE, dwExtraInfo = (IntPtr)1 } };
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } };
+        }
+
+        if (appendControlVk != 0)
+        {
+            ushort vk = (ushort)appendControlVk;
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = vk, dwFlags = 0, dwExtraInfo = (IntPtr)1 } };
+            inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = vk, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } };
+        }
+
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
 
-    private static void SendUnicodeString(string text)
-    {
-        var inputs = new INPUT[text.Length * 2];
-        for (int i = 0; i < text.Length; i++)
-        {
-            ushort ch = text[i];
-            inputs[i * 2] = new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE, dwExtraInfo = (IntPtr)1 }
-            };
-            inputs[i * 2 + 1] = new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 }
-            };
-        }
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-    }
+    private static void SendBackspaces(int count) =>
+        SendCombinedInputs(false, count, null, 0);
 
-    private static void SendVirtualKey(ushort vk)
-    {
-        var inputs = new INPUT[]
-        {
-            new() { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = vk, dwFlags = 0, dwExtraInfo = (IntPtr)1 } },
-            new() { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = vk, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } }
-        };
-        SendInput(2, inputs, Marshal.SizeOf<INPUT>());
-    }
-
-    private static void SendShiftLeft()
-    {
-        var inputs = new INPUT[]
-        {
-            new() { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = VK_LSHIFT, dwFlags = 0, dwExtraInfo = (IntPtr)1 } },
-            new() { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = (ushort)Keys.Left, dwFlags = KEYEVENTF_EXTENDEDKEY, dwExtraInfo = (IntPtr)1 } },
-            new() { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = (ushort)Keys.Left, dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } },
-            new() { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = VK_LSHIFT, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } }
-        };
-        SendInput(4, inputs, Marshal.SizeOf<INPUT>());
-    }
+    private static void SendUnicodeString(string text) =>
+        SendCombinedInputs(false, 0, text, 0);
 
     public void Dispose()
     {

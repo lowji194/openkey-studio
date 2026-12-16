@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -25,9 +26,12 @@ public sealed class LdConnection : IDisposable
     private string _activeEmulatorName = "Giả lập";
 
     private readonly object _sendLock = new();
+    private readonly ConcurrentQueue<string> _sendQueue = new();
+    private readonly AutoResetEvent _sendSignal = new(false);
     private TcpClient? _client;
     private StreamWriter? _writer;
     private Thread? _workerThread;
+    private Thread? _senderThread;
     private volatile bool _running = true;
     private volatile bool _enabled = true;
     private volatile bool _reconnectRequested = false;
@@ -95,6 +99,14 @@ public sealed class LdConnection : IDisposable
 
     public void Start()
     {
+        _senderThread = new Thread(SendLoop)
+        {
+            IsBackground = true,
+            Name = "OpenKeyStudioEmulatorSender",
+            Priority = ThreadPriority.AboveNormal
+        };
+        _senderThread.Start();
+
         _workerThread = new Thread(ConnectionLoop)
         {
             IsBackground = true,
@@ -108,12 +120,36 @@ public sealed class LdConnection : IDisposable
         string b64 = string.IsNullOrEmpty(text)
             ? ""
             : Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
-        SendRawLine($"C\t{delCount}\t{b64}");
+        EnqueueLine($"C\t{delCount}\t{b64}");
     }
 
     public void SendKey(int androidKeyCode)
     {
-        SendRawLine($"K\t{androidKeyCode}");
+        EnqueueLine($"K\t{androidKeyCode}");
+    }
+
+    private void EnqueueLine(string line)
+    {
+        if (!_running || !IsConnected) return;
+        // Keep queue bounded so hook thread never stalls or leaks memory
+        if (_sendQueue.Count > 256)
+        {
+            while (_sendQueue.Count > 128 && _sendQueue.TryDequeue(out _)) { }
+        }
+        _sendQueue.Enqueue(line);
+        _sendSignal.Set();
+    }
+
+    private void SendLoop()
+    {
+        while (_running)
+        {
+            _sendSignal.WaitOne(250);
+            while (_running && _sendQueue.TryDequeue(out string? line))
+            {
+                SendRawLine(line);
+            }
+        }
     }
 
     private void SendRawLine(string line)
@@ -151,12 +187,34 @@ public sealed class LdConnection : IDisposable
                 continue;
             }
 
+            // Do not spawn adb.exe processes when AutoDetect is on and no emulator is open
+            if (_autoDetect)
+            {
+                var emu = EmulatorCatalog.FindRunningEmulator(_preferredEmulatorExe);
+                if (emu.ExePath == null)
+                {
+                    if (IsConnected || IsTextFieldActive)
+                    {
+                        IsConnected = false;
+                        IsTextFieldActive = false;
+                        StatusChanged?.Invoke();
+                    }
+                    Thread.Sleep(2000);
+                    continue;
+                }
+            }
+
             try
             {
-                EnsureAdbForwardAndIme();
+                if (!EnsureAdbForwardAndIme())
+                {
+                    Thread.Sleep(2000);
+                    continue;
+                }
 
                 var client = new TcpClient();
                 client.NoDelay = true;
+                client.SendTimeout = 100;
                 client.Connect("127.0.0.1", _port);
 
                 var stream = client.GetStream();
@@ -170,7 +228,7 @@ public sealed class LdConnection : IDisposable
                 }
 
                 IsConnected = true;
-                SendRawLine("P");
+                EnqueueLine("P");
                 StatusChanged?.Invoke();
 
                 string? line;
@@ -247,6 +305,10 @@ public sealed class LdConnection : IDisposable
             {
                 serial = devices[0];
             }
+        }
+        else if (_autoDetect)
+        {
+            serial = "";
         }
 
         _activeAdbPath = adb;
@@ -326,15 +388,21 @@ public sealed class LdConnection : IDisposable
         });
     }
 
-    private void EnsureAdbForwardAndIme()
+    private bool EnsureAdbForwardAndIme()
     {
         var target = ResolveTarget();
-        if (string.IsNullOrEmpty(target.adbPath) || !File.Exists(target.adbPath) || string.IsNullOrEmpty(target.serial))
+        if (string.IsNullOrEmpty(target.adbPath) || !File.Exists(target.adbPath)
+            || string.IsNullOrEmpty(target.serial) || target.onlineDevices.Count == 0)
         {
-            return;
+            return false;
+        }
+        if (!target.onlineDevices.Contains(target.serial, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
         }
         RunAdbCapture(target.adbPath, $"-s {target.serial} forward tcp:{_port} tcp:28991", 3000);
         RunAdbCapture(target.adbPath, $"-s {target.serial} shell \"ime enable {ImeComponent} >/dev/null 2>&1; ime set {ImeComponent} >/dev/null 2>&1\"", 3000);
+        return true;
     }
 
     private static List<string> ListOnlineDevices(string adbPath)
@@ -393,6 +461,7 @@ public sealed class LdConnection : IDisposable
     public void Dispose()
     {
         _running = false;
+        try { _sendSignal.Set(); } catch { }
         lock (_sendLock)
         {
             DisconnectLocked();

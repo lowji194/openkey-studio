@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace OpenKeyStudio.Services;
 
@@ -106,46 +107,127 @@ public static class EmulatorCatalog
         return null;
     }
 
+    private const uint TH32CS_SNAPPROCESS = 0x00000002;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
     public static (EmulatorProfile? Profile, string? ExePath, string? AdbPath) FindRunningEmulator(string? preferredExe = null)
     {
         var preferredProfile = FindProfileByExe(preferredExe);
+        var runningPids = SnapshotEmulatorProcesses();
+        if (runningPids.Count == 0)
+        {
+            return (preferredProfile, null, null);
+        }
+
         if (preferredProfile != null)
         {
-            var found = FindRunningForProfile(preferredProfile);
+            var found = FindPathFromSnapshot(preferredProfile, runningPids);
             if (found.ExePath != null) return (preferredProfile, found.ExePath, found.AdbPath);
         }
 
         foreach (var profile in Profiles)
         {
-            var found = FindRunningForProfile(profile);
+            var found = FindPathFromSnapshot(profile, runningPids);
             if (found.ExePath != null) return (profile, found.ExePath, found.AdbPath);
         }
         return (preferredProfile, null, null);
     }
 
-    private static (string? ExePath, string? AdbPath) FindRunningForProfile(EmulatorProfile profile)
+    private static List<(string Exe, uint Pid)> SnapshotEmulatorProcesses()
+    {
+        var matches = new List<(string Exe, uint Pid)>(4);
+        IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return matches;
+
+        try
+        {
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (!Process32FirstW(snap, ref entry)) return matches;
+
+            do
+            {
+                if (IsEmulatorExe(entry.szExeFile))
+                {
+                    matches.Add((entry.szExeFile, entry.th32ProcessID));
+                }
+            }
+            while (Process32NextW(snap, ref entry));
+        }
+        finally
+        {
+            CloseHandle(snap);
+        }
+        return matches;
+    }
+
+    private static (string? ExePath, string? AdbPath) FindPathFromSnapshot(
+        EmulatorProfile profile, List<(string Exe, uint Pid)> runningPids)
     {
         foreach (string exe in profile.ProcessExes)
         {
-            string procName = Path.GetFileNameWithoutExtension(exe);
-            foreach (var proc in Process.GetProcessesByName(procName))
+            foreach (var (procExe, pid) in runningPids)
             {
-                try
+                if (!procExe.Equals(exe, StringComparison.OrdinalIgnoreCase)) continue;
+                string? fullPath = TryQueryProcessPath(pid);
+                if (!string.IsNullOrEmpty(fullPath))
                 {
-                    string? fullPath = AppIconHelper.GetProcessExecutablePath(proc);
-                    if (!string.IsNullOrEmpty(fullPath))
-                    {
-                        string? adb = FindAdbForExecutable(profile, fullPath);
-                        return (fullPath, adb);
-                    }
-                }
-                catch { }
-                finally
-                {
-                    proc.Dispose();
+                    string? adb = FindAdbForExecutable(profile, fullPath);
+                    return (fullPath, adb);
                 }
             }
         }
         return (null, null);
+    }
+
+    private static string? TryQueryProcessPath(uint pid)
+    {
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(1024);
+            int size = sb.Capacity;
+            return QueryFullProcessImageName(hProc, 0, sb, ref size) && size > 0
+                ? sb.ToString(0, size)
+                : null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
     }
 }

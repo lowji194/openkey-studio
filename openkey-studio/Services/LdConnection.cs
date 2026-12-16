@@ -199,7 +199,7 @@ public sealed class LdConnection : IDisposable
                         IsTextFieldActive = false;
                         StatusChanged?.Invoke();
                     }
-                    Thread.Sleep(2000);
+                    Thread.Sleep(3000);
                     continue;
                 }
             }
@@ -208,7 +208,7 @@ public sealed class LdConnection : IDisposable
             {
                 if (!EnsureAdbForwardAndIme())
                 {
-                    Thread.Sleep(2000);
+                    Thread.Sleep(3000);
                     continue;
                 }
 

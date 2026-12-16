@@ -49,7 +49,9 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        var syncCtx = new Forms.WindowsFormsSynchronizationContext();
+        try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; } catch { }
+
+        var syncCtx = new System.Windows.Threading.DispatcherSynchronizationContext(Current.Dispatcher);
         SynchronizationContext.SetSynchronizationContext(syncCtx);
 
         Config = AppConfig.Load();

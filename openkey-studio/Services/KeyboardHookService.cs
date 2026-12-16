@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -7,7 +8,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Forms = System.Windows.Forms;
 using OpenKeyStudio.Models;
 
 namespace OpenKeyStudio.Services;
@@ -173,6 +173,46 @@ public sealed class KeyboardHookService : IDisposable
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const uint SMTO_BLOCK = 0x0001;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int x;
+        public int y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
+    }
+
+    private const uint WM_QUIT = 0x0012;
+    private const uint WM_APP_REEVALUATE = 0x8001;
+    private const uint WM_APP_TOGGLE_LANG = 0x8002;
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
     [DllImport("user32.dll")]
     private static extern bool MessageBeep(uint uType);
 
@@ -198,8 +238,11 @@ public sealed class KeyboardHookService : IDisposable
     private HookProc? _mouseProc;
     private WinEventDelegate? _winEventProc;
     private Thread? _hookThread;
-    private SynchronizationContext? _hookSync;
+    private uint _hookThreadId;
     private readonly ManualResetEventSlim _hookStarted = new(false);
+    private readonly ConcurrentQueue<string> _diagQueue = new();
+    private long _lastDiagFlushTick;
+    private static readonly string DiagLogPath = Path.Combine(AppConfig.AppDataDir, "hook-diag.log");
 
     private uint _modFlags = 0;
     private uint _peakComboFlags = 0;
@@ -252,24 +295,42 @@ public sealed class KeyboardHookService : IDisposable
 
     private void HookThreadMain()
     {
-        var ctx = new Forms.WindowsFormsSynchronizationContext();
-        SynchronizationContext.SetSynchronizationContext(ctx);
-        _hookSync = ctx;
+        _hookThreadId = GetCurrentThreadId();
+        // Force creation of the Win32 thread message queue before signaling ready
+        PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
 
         _kbProc = KeyboardHookCallback;
         _mouseProc = MouseHookCallback;
         _winEventProc = WinEventCallback;
 
-        IntPtr hMod = GetModuleHandle(Process.GetCurrentProcess().MainModule?.ModuleName);
+        IntPtr hMod = GetModuleHandle(null);
         _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, hMod, 0);
         _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
-        _winEventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+        _winEventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
             IntPtr.Zero, _winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
         ApplyAppRulesForExecutable(RefreshForegroundApp(forceEvaluate: true));
         _hookStarted.Set();
 
-        Forms.Application.Run();
+        while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+        {
+            if (msg.hwnd == IntPtr.Zero)
+            {
+                if (msg.message == WM_APP_REEVALUATE)
+                {
+                    ApplyAppRulesForExecutable(_cachedExe);
+                    NotifyStateChanged();
+                    continue;
+                }
+                if (msg.message == WM_APP_TOGGLE_LANG)
+                {
+                    ToggleLanguageCore();
+                    continue;
+                }
+            }
+            TranslateMessage(ref msg);
+            DispatchMessage(ref msg);
+        }
 
         if (_winEventHook != IntPtr.Zero) UnhookWinEvent(_winEventHook);
         if (_kbHook != IntPtr.Zero) UnhookWindowsHookEx(_kbHook);
@@ -277,6 +338,7 @@ public sealed class KeyboardHookService : IDisposable
         _winEventHook = IntPtr.Zero;
         _kbHook = IntPtr.Zero;
         _mouseHook = IntPtr.Zero;
+        _hookThreadId = 0;
     }
 
     public void SyncEngineConfig()
@@ -309,9 +371,9 @@ public sealed class KeyboardHookService : IDisposable
 
     public void ReevaluateForegroundRules()
     {
-        if (_hookSync != null && Thread.CurrentThread != _hookThread)
+        if (_hookThreadId != 0 && Thread.CurrentThread != _hookThread)
         {
-            _hookSync.Post(_ => ReevaluateForegroundRules(), null);
+            PostThreadMessage(_hookThreadId, WM_APP_REEVALUATE, IntPtr.Zero, IntPtr.Zero);
             return;
         }
         ApplyAppRulesForExecutable(_cachedExe);
@@ -320,11 +382,16 @@ public sealed class KeyboardHookService : IDisposable
 
     public void ToggleLanguage()
     {
-        if (_hookSync != null && Thread.CurrentThread != _hookThread)
+        if (_hookThreadId != 0 && Thread.CurrentThread != _hookThread)
         {
-            _hookSync.Post(_ => ToggleLanguage(), null);
+            PostThreadMessage(_hookThreadId, WM_APP_TOGGLE_LANG, IntPtr.Zero, IntPtr.Zero);
             return;
         }
+        ToggleLanguageCore();
+    }
+
+    private void ToggleLanguageCore()
+    {
         _config.VietnameseEnabled = !_config.VietnameseEnabled;
         SyncEngineConfig();
         lock (NativeEngine.SyncLock)
@@ -419,8 +486,6 @@ public sealed class KeyboardHookService : IDisposable
         GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0) return ("", null);
 
-        // 1. Prefer Win32 QueryFullProcessImageName with PROCESS_QUERY_LIMITED_INFORMATION
-        //    Works even on elevated/Admin games & apps where Process.MainModule throws AccessDenied.
         IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (hProc != IntPtr.Zero)
         {
@@ -440,18 +505,7 @@ public sealed class KeyboardHookService : IDisposable
             }
         }
 
-        // 2. Fallback to .NET Process metadata
-        try
-        {
-            using var proc = Process.GetProcessById((int)pid);
-            string? fullPath = null;
-            try { fullPath = proc.MainModule?.FileName; } catch { }
-            return (Path.GetFileName(fullPath ?? (proc.ProcessName + ".exe")), fullPath);
-        }
-        catch
-        {
-            return ("", null);
-        }
+        return ("", null);
     }
 
     private static bool IsTransientShellWindow(IntPtr hwnd, string exe)
@@ -572,6 +626,19 @@ public sealed class KeyboardHookService : IDisposable
         {
             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
         }
+
+        long tStart = Stopwatch.GetTimestamp();
+        IntPtr ret = KeyboardHookCallbackCore(nCode, wParam, lParam);
+        double elapsedMs = (Stopwatch.GetTimestamp() - tStart) * 1000.0 / Stopwatch.Frequency;
+        if (elapsedMs >= 5.0)
+        {
+            QueueDiag($"slow_hook={elapsedMs:F1}ms exe={_cachedExe}");
+        }
+        return ret;
+    }
+
+    private IntPtr KeyboardHookCallbackCore(int nCode, IntPtr wParam, IntPtr lParam)
+    {
 
         var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
         if (info.dwExtraInfo != IntPtr.Zero)
@@ -1058,7 +1125,7 @@ public sealed class KeyboardHookService : IDisposable
         return ok != IntPtr.Zero && result != IntPtr.Zero;
     }
 
-    private static void SendCombinedInputs(bool useShiftLeft, int backspaces, string? text, int appendControlVk)
+    private void SendCombinedInputs(bool useShiftLeft, int backspaces, string? text, int appendControlVk)
     {
         int bsCount = (backspaces > 0 && backspaces < 64) ? backspaces : 0;
         int textLen = text?.Length ?? 0;
@@ -1096,22 +1163,51 @@ public sealed class KeyboardHookService : IDisposable
             inputs[idx++] = new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = vk, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = (IntPtr)1 } };
         }
 
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        if (sent != (uint)inputs.Length)
+        {
+            QueueDiag($"SendInput mismatch sent={sent}/{inputs.Length}");
+        }
     }
 
-    private static void SendBackspaces(int count) =>
+    private void QueueDiag(string msg)
+    {
+        if (_diagQueue.Count > 64) return;
+        _diagQueue.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {msg}");
+        long now = Environment.TickCount64;
+        if (now - _lastDiagFlushTick > 3000)
+        {
+            _lastDiagFlushTick = now;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var sb = new StringBuilder();
+                    while (_diagQueue.TryDequeue(out var line)) sb.AppendLine(line);
+                    if (sb.Length > 0)
+                    {
+                        Directory.CreateDirectory(AppConfig.AppDataDir);
+                        File.AppendAllText(DiagLogPath, sb.ToString());
+                    }
+                }
+                catch { }
+            });
+        }
+    }
+
+    private void SendBackspaces(int count) =>
         SendCombinedInputs(false, count, null, 0);
 
-    private static void SendUnicodeString(string text) =>
+    private void SendUnicodeString(string text) =>
         SendCombinedInputs(false, 0, text, 0);
 
     public void Dispose()
     {
-        if (_hookSync != null)
+        if (_hookThreadId != 0)
         {
-            try { _hookSync.Post(_ => Forms.Application.ExitThread(), null); } catch { }
+            PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             _hookThread?.Join(500);
-            _hookSync = null;
+            _hookThreadId = 0;
         }
     }
 }

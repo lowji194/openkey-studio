@@ -398,6 +398,7 @@ public partial class MainWindow : Window
     private void HideToTray_Click(object sender, RoutedEventArgs e)
     {
         Hide();
+        _app.ScheduleTrimMemory();
     }
 
     private void ExitApp_Click(object sender, RoutedEventArgs e)
@@ -412,6 +413,7 @@ public partial class MainWindow : Window
     {
         e.Cancel = true;
         Hide();
+        _app.ScheduleTrimMemory();
     }
 
     private void DonateTier_Checked(object sender, RoutedEventArgs e)

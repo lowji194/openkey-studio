@@ -24,6 +24,11 @@ public partial class App : System.Windows.Application
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
+
+    private int _trimPending = 0;
+
     private Mutex? _singleInstanceMutex;
     private Forms.NotifyIcon? _trayIcon;
     private Forms.ToolStripMenuItem? _langMenuItem;
@@ -98,6 +103,43 @@ public partial class App : System.Windows.Application
             Config.Save(markLocalChange: false);
             ShowSetupGuide();
         }
+        else if (startMinimized)
+        {
+            ScheduleTrimMemory(4000);
+        }
+    }
+
+    public void ScheduleTrimMemory(int delayMs = 800)
+    {
+        if (Interlocked.CompareExchange(ref _trimPending, 1, 0) != 0) return;
+        System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(delayMs);
+                if (_shuttingDown) return;
+                bool windowVisible = false;
+                try
+                {
+                    if (_mainWindow != null)
+                    {
+                        Current.Dispatcher.Invoke(() => { windowVisible = _mainWindow.IsVisible; });
+                    }
+                }
+                catch { }
+                if (windowVisible || _shuttingDown) return;
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                using var proc = Process.GetCurrentProcess();
+                SetProcessWorkingSetSize(proc.Handle, (IntPtr)(-1), (IntPtr)(-1));
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _trimPending, 0);
+            }
+        });
     }
 
     public void ShowSetupGuide()

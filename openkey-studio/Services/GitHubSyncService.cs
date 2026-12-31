@@ -365,7 +365,10 @@ public sealed class GitHubSyncService : IDisposable
             return new SyncOperationResult { Success = false, Message = "Bạn chưa đăng nhập GitHub." };
         }
 
-        await _syncLock.WaitAsync();
+        if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(30)))
+        {
+            return new SyncOperationResult { Success = false, Message = "Đang có tác vụ đồng bộ khác chạy. Vui lòng thử lại sau." };
+        }
         try
         {
             string currentHash = ComputeCurrentPayloadHash();
@@ -461,6 +464,7 @@ public sealed class GitHubSyncService : IDisposable
         finally
         {
             SetBusy(false);
+            try { _syncLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -471,7 +475,10 @@ public sealed class GitHubSyncService : IDisposable
             return new SyncOperationResult { Success = false, Message = "Bạn chưa đăng nhập GitHub." };
         }
 
-        await _syncLock.WaitAsync();
+        if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(30)))
+        {
+            return new SyncOperationResult { Success = false, Message = "Đang có tác vụ đồng bộ khác chạy. Vui lòng thử lại sau." };
+        }
         try
         {
             SetBusy(true, "Đang tải cấu hình từ GitHub...");
@@ -552,6 +559,7 @@ public sealed class GitHubSyncService : IDisposable
         finally
         {
             SetBusy(false);
+            try { _syncLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 

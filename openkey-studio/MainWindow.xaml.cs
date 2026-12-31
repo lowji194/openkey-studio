@@ -66,6 +66,7 @@ public partial class MainWindow : Window
         ChkFreeMark.IsChecked = c.FreeMark;
         ChkFixBrowser.IsChecked = c.FixRecommendBrowser;
         ChkRunStartup.IsChecked = c.RunWithWindows;
+        ChkRunAsAdmin.IsChecked = c.RunAsAdmin;
 
         ChkUseMacro.IsChecked = c.UseMacro;
 
@@ -93,6 +94,7 @@ public partial class MainWindow : Window
         var c = _app.Config;
         bool vn = c.VietnameseEnabled;
         bool bypassed = _app.HookService.IsCurrentAppBypassed;
+        BadgeAdmin.Visibility = AdminHelper.IsElevated() ? Visibility.Visible : Visibility.Collapsed;
 
         string hk = c.SwitchHotkey == 0 ? "Ctrl+Shift" : "Alt+Z";
         TxtToggleLangLabel.Text = bypassed
@@ -209,7 +211,7 @@ public partial class MainWindow : Window
         if (c.RunWithWindows != startup)
         {
             c.RunWithWindows = startup;
-            _app.ApplyRunWithWindows(startup);
+            _app.ApplyRunWithWindows(startup, c.RunAsAdmin);
         }
 
         c.UseMacro = ChkUseMacro.IsChecked == true;
@@ -225,6 +227,74 @@ public partial class MainWindow : Window
         _app.HookService.ReevaluateForegroundRules();
         _app.UpdateTrayUi();
         RefreshLiveStatus();
+    }
+
+    private void RunAsAdmin_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !IsLoaded) return;
+        var c = _app.Config;
+        bool enable = ChkRunAsAdmin.IsChecked == true;
+        if (c.RunAsAdmin == enable) return;
+
+        c.RunAsAdmin = enable;
+        c.Save();
+
+        if (enable)
+        {
+            if (AdminHelper.IsElevated())
+            {
+                _app.ApplyRunWithWindows(c.RunWithWindows, true);
+                return;
+            }
+
+            bool restartNow = GlassDialogWindow.ShowConfirm(
+                this,
+                "Chạy với quyền quản trị",
+                "Bạn có muốn khởi động lại OpenKey Studio ngay với quyền quản trị để gõ tiếng Việt ổn định trong game và ứng dụng đang chạy quyền Admin?",
+                yesText: "Khởi động lại ngay",
+                noText: "Để lần sau");
+
+            if (restartNow)
+            {
+                var res = _app.RequestRestartAsAdmin(showWindowOnStart: true);
+                if (!res.Started)
+                {
+                    c.RunAsAdmin = false;
+                    c.Save();
+                    _loading = true;
+                    ChkRunAsAdmin.IsChecked = false;
+                    _loading = false;
+                    _app.ApplyRunWithWindows(c.RunWithWindows, false);
+                    GlassDialogWindow.ShowWarning(
+                        this,
+                        "Chưa cấp quyền quản trị",
+                        res.Cancelled
+                            ? "Bạn đã hủy cấp quyền quản trị. Ứng dụng sẽ tiếp tục chạy ở chế độ thông thường."
+                            : res.ErrorMessage);
+                }
+                return;
+            }
+
+            _app.ApplyRunWithWindows(c.RunWithWindows, true);
+        }
+        else
+        {
+            bool startupOk = _app.ApplyRunWithWindows(c.RunWithWindows, false);
+            if (AdminHelper.IsElevated())
+            {
+                GlassDialogWindow.ShowInfo(
+                    this,
+                    "Đã tắt chế độ quản trị",
+                    "Cài đặt đã được lưu. Lần mở tiếp theo ứng dụng sẽ chạy ở chế độ thông thường.");
+            }
+            else if (c.RunWithWindows && !startupOk)
+            {
+                GlassDialogWindow.ShowWarning(
+                    this,
+                    "Cần cập nhật khởi động",
+                    "Cài đặt đã lưu nhưng chưa cập nhật được mục khởi động cùng Windows trước đó. Hãy mở bằng quyền quản trị một lần để hoàn tất.");
+            }
+        }
     }
 
     private void LdOption_Changed(object sender, RoutedEventArgs e)

@@ -51,6 +51,7 @@ public sealed class AppConfig
     public bool QuickEndConsonant { get; set; } = false;
     public bool FixRecommendBrowser { get; set; } = true;
     public bool RunWithWindows { get; set; } = false;
+    public bool RunAsAdmin { get; set; } = false;
 
     // EVKey-style Special App Rules (explicit fixed rules per foreground app)
     public bool UseSpecialAppRules { get; set; } = true;

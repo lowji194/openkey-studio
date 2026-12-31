@@ -30,9 +30,11 @@ public partial class App : System.Windows.Application
     private int _trimPending = 0;
 
     private Mutex? _singleInstanceMutex;
+    private bool _ownsMutex;
     private Forms.NotifyIcon? _trayIcon;
     private Forms.ToolStripMenuItem? _langMenuItem;
     private Forms.ToolStripMenuItem? _ldStatusMenuItem;
+    private Forms.ToolStripMenuItem? _adminMenuItem;
 
     public AppConfig Config { get; private set; } = null!;
     public LdConnection LdConn { get; private set; } = null!;
@@ -46,20 +48,47 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
-        if (!createdNew)
+        bool startMinimized = Array.Exists(e.Args, a => a.Equals(AdminHelper.ArgMinimized, StringComparison.OrdinalIgnoreCase));
+        bool noElevate = Array.Exists(e.Args, a => a.Equals(AdminHelper.ArgNoElevate, StringComparison.OrdinalIgnoreCase));
+        bool showWindow = Array.Exists(e.Args, a => a.Equals(AdminHelper.ArgShowWindow, StringComparison.OrdinalIgnoreCase));
+        int? waitPid = AdminHelper.ParseWaitPid(e.Args);
+
+        if (waitPid.HasValue)
+        {
+            AdminHelper.WaitForProcessExit(waitPid.Value, timeoutMs: 5000);
+        }
+
+        if (!AcquireSingleInstanceMutex(retryForRestart: waitPid.HasValue))
         {
             GlassDialogWindow.ShowInfo(null, "OpenKey Studio", "OpenKey Studio đang chạy ở khay hệ thống (góc dưới bên phải Taskbar).");
             Shutdown();
             return;
         }
 
+        Config = AppConfig.Load();
+
+        if (Config.RunAsAdmin && !AdminHelper.IsElevated() && !noElevate)
+        {
+            ReleaseSingleInstanceMutex();
+            var elevateResult = AdminHelper.TryRestartElevated(
+                minimized: startMinimized,
+                showWindowOnStart: showWindow || (!startMinimized && !Config.FirstRunCompleted));
+            if (elevateResult.Started)
+            {
+                Shutdown();
+                return;
+            }
+            if (!AcquireSingleInstanceMutex(retryForRestart: false))
+            {
+                Shutdown();
+                return;
+            }
+        }
+
         try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; } catch { }
 
         var syncCtx = new System.Windows.Threading.DispatcherSynchronizationContext(Current.Dispatcher);
         SynchronizationContext.SetSynchronizationContext(syncCtx);
-
-        Config = AppConfig.Load();
 
         LdConn = new LdConnection(Config.LdAdbPath, Config.LdSerial, Config.LdPort, Config.LdAutoDetect);
         LdConn.StatusChanged += () =>
@@ -93,15 +122,18 @@ public partial class App : System.Windows.Application
         System.Threading.Tasks.Task.Run(() => VietnameseAutoCorrect.TryFixWord("a"));
         _ = GitHubSync.AutoSyncOnStartupAsync();
 
-        ApplyRunWithWindows(Config.RunWithWindows);
+        ApplyRunWithWindows(Config.RunWithWindows, Config.RunAsAdmin);
 
-        bool startMinimized = Array.Exists(e.Args, a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
         if (!Config.FirstRunCompleted && !startMinimized)
         {
             ShowMainWindow();
             Config.FirstRunCompleted = true;
             Config.Save(markLocalChange: false);
             ShowSetupGuide();
+        }
+        else if (showWindow)
+        {
+            ShowMainWindow();
         }
         else if (startMinimized)
         {
@@ -213,26 +245,105 @@ public partial class App : System.Windows.Application
         catch { }
     }
 
-    public void ApplyRunWithWindows(bool enable)
+    private bool AcquireSingleInstanceMutex(bool retryForRestart)
+    {
+        int maxAttempts = retryForRestart ? 20 : 1;
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            var mutex = new Mutex(true, MutexName, out bool createdNew);
+            if (createdNew)
+            {
+                _singleInstanceMutex = mutex;
+                _ownsMutex = true;
+                return true;
+            }
+            mutex.Dispose();
+            if (attempt + 1 < maxAttempts) Thread.Sleep(150);
+        }
+        return false;
+    }
+
+    private void ReleaseSingleInstanceMutex()
+    {
+        if (_singleInstanceMutex == null) return;
+        if (_ownsMutex)
+        {
+            try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+            _ownsMutex = false;
+        }
+        try { _singleInstanceMutex.Dispose(); } catch { }
+        _singleInstanceMutex = null;
+    }
+
+    public (bool Started, bool Cancelled, string ErrorMessage) RequestRestartAsAdmin(bool showWindowOnStart)
+    {
+        var result = AdminHelper.TryRestartElevated(
+            minimized: !showWindowOnStart,
+            showWindowOnStart: showWindowOnStart);
+        if (result.Started)
+        {
+            ShutdownApp();
+        }
+        return result;
+    }
+
+    public bool ApplyRunWithWindows(bool enable, bool? runAsAdminOverride = null)
+    {
+        bool useAdmin = runAsAdminOverride ?? Config.RunAsAdmin;
+        string exePath = AdminHelper.GetCurrentExePath();
+
+        if (enable && useAdmin)
+        {
+            if (AdminHelper.IsElevated() && !string.IsNullOrEmpty(exePath) && AdminHelper.CreateOrUpdateStartupTask(exePath))
+            {
+                DeleteRegistryRunEntry();
+                return true;
+            }
+            // Fallback to normal startup entry so the app launches and elevates on logon
+            bool regFallback = SetRegistryRunEntry(exePath);
+            return !AdminHelper.IsElevated() && regFallback;
+        }
+
+        if (enable)
+        {
+            bool taskRemoved = AdminHelper.DeleteStartupTask();
+            bool regSet = SetRegistryRunEntry(exePath);
+            return taskRemoved && regSet;
+        }
+
+        bool delReg = DeleteRegistryRunEntry();
+        bool delTask = AdminHelper.DeleteStartupTask();
+        return delReg && delTask;
+    }
+
+    private static bool SetRegistryRunEntry(string exePath)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(exePath)) return false;
+            using var key = Registry.CurrentUser.OpenSubKey(RunRegKey, writable: true);
+            if (key == null) return false;
+            key.SetValue(RunValueName, $"\"{exePath}\" {AdminHelper.ArgMinimized}");
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool DeleteRegistryRunEntry()
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunRegKey, writable: true);
-            if (key == null) return;
-            if (enable)
-            {
-                string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? "";
-                if (!string.IsNullOrEmpty(exePath))
-                {
-                    key.SetValue(RunValueName, $"\"{exePath}\" --minimized");
-                }
-            }
-            else
-            {
-                key.DeleteValue(RunValueName, throwOnMissingValue: false);
-            }
+            key?.DeleteValue(RunValueName, throwOnMissingValue: false);
+            return true;
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
     }
 
     private void SetupTray()
@@ -243,6 +354,18 @@ public partial class App : System.Windows.Application
         {
             HookService.ToggleLanguage();
         });
+        _adminMenuItem = new Forms.ToolStripMenuItem(
+            AdminHelper.IsElevated() ? "Đang chạy quyền quản trị (Admin)" : "Chạy với quyền quản trị (Admin)",
+            null,
+            (_, _) => Current.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (AdminHelper.IsElevated()) return;
+                RequestRestartAsAdmin(showWindowOnStart: false);
+            })))
+        {
+            Checked = AdminHelper.IsElevated(),
+            Enabled = !AdminHelper.IsElevated()
+        };
         var openItem = new Forms.ToolStripMenuItem("Mở OpenKey Studio", null, (_, _) => Current.Dispatcher.BeginInvoke(new Action(ShowMainWindow)));
         var guideItem = new Forms.ToolStripMenuItem("Hướng dẫn cài đặt...", null, (_, _) => Current.Dispatcher.BeginInvoke(new Action(ShowSetupGuide)));
         var exitItem = new Forms.ToolStripMenuItem("Thoát hoàn toàn", null, (_, _) => Current.Dispatcher.BeginInvoke(new Action(ShutdownApp)));
@@ -250,6 +373,7 @@ public partial class App : System.Windows.Application
         menu.Items.Add(_ldStatusMenuItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_langMenuItem);
+        menu.Items.Add(_adminMenuItem);
         menu.Items.Add(openItem);
         menu.Items.Add(guideItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -291,7 +415,9 @@ public partial class App : System.Windows.Application
         _ldStatusMenuItem.Text = ldText;
 
         string modeTag = bypassed ? "BYPASS" : (vn ? "V" : "E");
-        _trayIcon.Text = $"OpenKey Studio [{modeTag}] - {ldText}";
+        string adminTag = AdminHelper.IsElevated() ? " · Admin" : "";
+        string trayText = $"OpenKey Studio [{modeTag}{adminTag}] - {ldText}";
+        _trayIcon.Text = trayText.Length > 63 ? trayText.Substring(0, 63) : trayText;
 
         var old = _trayIcon.Icon;
         _trayIcon.Icon = CreateOpenKeyHaloIcon(
@@ -397,8 +523,7 @@ public partial class App : System.Windows.Application
             try { _trayIcon.Dispose(); } catch { }
             _trayIcon = null;
         }
-        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
-        try { _singleInstanceMutex?.Dispose(); } catch { }
+        ReleaseSingleInstanceMutex();
         base.OnExit(e);
     }
 }

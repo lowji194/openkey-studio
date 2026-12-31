@@ -85,6 +85,7 @@ public sealed class GitHubSyncService : IDisposable
         public bool QuickEndConsonant { get; set; }
         public bool FixRecommendBrowser { get; set; }
         public bool RunWithWindows { get; set; }
+        public bool RunAsAdmin { get; set; }
 
         public bool UseSpecialAppRules { get; set; }
         public List<SpecialAppRule> SpecialRules { get; set; } = new();
@@ -574,10 +575,12 @@ public sealed class GitHubSyncService : IDisposable
         dst.QuickEndConsonant = src.QuickEndConsonant;
         dst.FixRecommendBrowser = src.FixRecommendBrowser;
 
-        if (dst.RunWithWindows != src.RunWithWindows)
+        bool startupChanged = dst.RunWithWindows != src.RunWithWindows || dst.RunAsAdmin != src.RunAsAdmin;
+        dst.RunWithWindows = src.RunWithWindows;
+        dst.RunAsAdmin = src.RunAsAdmin;
+        if (startupChanged)
         {
-            dst.RunWithWindows = src.RunWithWindows;
-            _app.ApplyRunWithWindows(src.RunWithWindows);
+            _app.ApplyRunWithWindows(dst.RunWithWindows, dst.RunAsAdmin);
         }
 
         dst.UseSpecialAppRules = src.UseSpecialAppRules;
@@ -671,6 +674,7 @@ public sealed class GitHubSyncService : IDisposable
                 QuickEndConsonant = c.QuickEndConsonant,
                 FixRecommendBrowser = c.FixRecommendBrowser,
                 RunWithWindows = c.RunWithWindows,
+                RunAsAdmin = c.RunAsAdmin,
                 UseSpecialAppRules = c.UseSpecialAppRules,
                 SpecialRules = c.SpecialRules.Select(r => new SpecialAppRule
                 {

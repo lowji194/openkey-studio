@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="OpenKey Studio"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="680" Height="545"
+        Width="680" Height="560"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -123,6 +123,13 @@
 
                             <TextBlock Text="OpenKey Studio" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource GlassInk}" VerticalAlignment="Center" />
                             <TextBlock Text=" · Bộ gõ tiếng Việt" FontSize="12" Foreground="{StaticResource GlassMuted}" VerticalAlignment="Center" />
+                            <Border x:Name="BadgeAdmin" Visibility="Collapsed" Background="#ECFDF5" BorderBrush="#6EE7B7" BorderThickness="1" CornerRadius="6" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Đang chạy với quyền quản trị">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 6 1 L 11 3 L 11 6.8 C 11 9.8 8.9 11.7 6 12.8 C 3.1 11.7 1 9.8 1 6.8 L 1 3 Z"
+                                          Stroke="#047857" StrokeThickness="1.3" Width="10" Height="11" Stretch="Uniform" Margin="0,0,3.5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Admin" FontSize="10.5" FontWeight="Bold" Foreground="#047857" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -292,6 +299,9 @@
                                             <CheckBox x:Name="ChkUseMacro" Content="Cho phép gõ tắt" Checked="GeneralOption_Changed" Unchecked="GeneralOption_Changed" />
                                             <CheckBox x:Name="ChkFixBrowser" Content="Sửa gợi ý trình duyệt (Chrome/Edge)" Checked="GeneralOption_Changed" Unchecked="GeneralOption_Changed" />
                                             <CheckBox x:Name="ChkRunStartup" Content="Khởi động cùng Windows" Checked="GeneralOption_Changed" Unchecked="GeneralOption_Changed" />
+                                            <CheckBox x:Name="ChkRunAsAdmin" Content="Chạy với quyền quản trị (Admin)"
+                                                      ToolTip="Giúp gõ tiếng Việt ổn định trong game và ứng dụng đang chạy quyền quản trị"
+                                                      Checked="RunAsAdmin_Changed" Unchecked="RunAsAdmin_Changed" />
                                         </StackPanel>
                                     </Grid>
                                 </Border>

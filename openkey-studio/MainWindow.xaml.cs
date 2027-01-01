@@ -94,7 +94,9 @@ public partial class MainWindow : Window
         var c = _app.Config;
         bool vn = c.VietnameseEnabled;
         bool bypassed = _app.HookService.IsCurrentAppBypassed;
-        BadgeAdmin.Visibility = AdminHelper.IsElevated() ? Visibility.Visible : Visibility.Collapsed;
+        bool isAdmin = AdminHelper.IsElevated();
+        BadgeAdmin.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        TxtAppSubtitle.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
 
         string hk = c.SwitchHotkey == 0 ? "Ctrl+Shift" : "Alt+Z";
         TxtToggleLangLabel.Text = bypassed

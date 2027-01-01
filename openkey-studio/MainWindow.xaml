@@ -59,7 +59,7 @@
         </Border>
 
         <!-- Outer macOS Pastel Glass Shell -->
-        <Border CornerRadius="20" BorderBrush="#E6FFFFFF" BorderThickness="1.3">
+        <Border CornerRadius="20" BorderBrush="#E6FFFFFF" BorderThickness="1.3" UseLayoutRounding="True">
             <Border.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                     <GradientStop Color="#DCEBFF" Offset="0" />
@@ -69,7 +69,7 @@
                 </LinearGradientBrush>
             </Border.Background>
 
-            <Grid ClipToBounds="True">
+            <Grid x:Name="ShellContentGrid" ClipToBounds="True" SizeChanged="ShellContentGrid_SizeChanged">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="50" />
                     <RowDefinition Height="Auto" />
@@ -106,7 +106,7 @@
                 </Canvas>
 
                 <!-- Top Frosted Titlebar (Windows-familiar right-aligned window controls) -->
-                <Border Grid.Row="0" Background="#A6FFFFFF" CornerRadius="20,20,0,0" BorderBrush="#CCFFFFFF" BorderThickness="0,0,0,1" MouseLeftButtonDown="Header_MouseDown">
+                <Border Grid.Row="0" Background="#A6FFFFFF" CornerRadius="18.7,18.7,0,0" BorderBrush="#CCFFFFFF" BorderThickness="0,0,0,1" MouseLeftButtonDown="Header_MouseDown">
                     <Grid Margin="16,0,16,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -770,7 +770,7 @@
                 </Border>
 
                 <!-- Compact Glass Footer Bar -->
-                <Border Grid.Row="3" Background="#B8FFFFFF" CornerRadius="0,0,20,20" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="16,0">
+                <Border Grid.Row="3" Background="#B8FFFFFF" CornerRadius="0,0,18.7,18.7" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="16,0">
                     <Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="LdDot" Width="8" Height="8" Fill="#F59E0B" Margin="0,0,7,0" />

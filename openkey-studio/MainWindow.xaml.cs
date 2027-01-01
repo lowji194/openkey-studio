@@ -451,6 +451,13 @@ public partial class MainWindow : Window
         _app.HookService.ToggleLanguage();
     }
 
+    private void ShellContentGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width <= 0 || e.NewSize.Height <= 0) return;
+        ShellContentGrid.Clip = new RectangleGeometry(
+            new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 18.7, 18.7);
+    }
+
     private void Header_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed) return;
